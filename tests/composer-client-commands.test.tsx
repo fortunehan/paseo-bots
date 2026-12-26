@@ -8,6 +8,7 @@ import { makeBot } from "./helpers";
 const state = vi.hoisted(() => ({
   sendBehavior: "steer" as SendBehavior,
   paseo: {},
+  commands: vi.fn(),
   toastError: vi.fn(),
   menu: vi.fn(),
   agentChat: undefined as (() => null) | undefined,
@@ -16,7 +17,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock("@getpaseo/plugin/client", () => ({
   usePaseo: () => state.paseo,
-  useRpc: () => vi.fn(),
+  useRpc: () => vi.fn(async () => ({ path: "/bot-home" })),
   useSettings: () => ({ status: "ready", values: {} }),
 }));
 
@@ -125,7 +126,7 @@ async function mountComposer(options: {
       agents: {
         ref: () => ({
           send: sendMock,
-          commands: async () => ({ commands: state.providerCommands, error: null }),
+          commands: state.commands.mockResolvedValue({ commands: state.providerCommands, error: null }),
         }),
       },
     },
@@ -145,7 +146,7 @@ async function mountComposer(options: {
           accent: "#0af",
           accentForeground: "#000",
         } as never}
-        bot={makeBot()}
+        bot={makeBot({ model: "test-model" })}
         host={host}
         agentId={agentId}
         running={options.running ?? false}
@@ -304,6 +305,21 @@ describe("Composer inline skill slash commands", () => {
       { name: "compact", description: "Compact", argumentHint: "", kind: "skill" },
       { name: "cost", description: "Cost", argumentHint: "", kind: "command" },
     ];
+  });
+
+  it("completes skills before the first send without exposing session commands", async () => {
+    const { input, typeText, pressKey, onStart } = await mountComposer({ agentId: null });
+    await typeText("/");
+    expect(menuItems()).toEqual(["/compact", "/review"]);
+    expect(state.commands).toHaveBeenCalledWith(expect.objectContaining({
+      draftConfig: expect.objectContaining({ provider: "claude", cwd: "/bot-home", model: "test-model" }),
+    }));
+    await typeText("please /rev");
+    await pressKey("Tab");
+    expect(input().props.value).toBe("please /review ");
+    expect(onStart).not.toHaveBeenCalled();
+    await pressKey("Enter");
+    expect(onStart).toHaveBeenCalledOnce();
   });
 
   it("keeps client, plugin and provider commands at the start of the draft", async () => {

@@ -6,8 +6,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, 
 import { ActivityIndicator, Platform, Pressable, Text, View, useWindowDimensions, type TextInput as NativeTextInput } from "react-native";
 import { newAttachmentId, normalizeMimeType, preflightFile, toWire, type ComposerAttachment } from "../../shared/attachments";
 import type { Bot } from "../../shared/bot";
-import { formatProviderModel } from "../../shared/chat";
-import { uploadRpc } from "../../shared/rpc";
+import { formatProviderModel, resolveDefaultModel } from "../../shared/chat";
+import { ensureBotHomeRpc, uploadRpc } from "../../shared/rpc";
 import { expandLearn, LEARN_COMMAND } from "../../shared/skills";
 import { AttachmentPill, PendingAttachmentPill } from "../AttachmentPill";
 import type { BotHost } from "../data";
@@ -28,6 +28,7 @@ import { AgentControls } from "./composer/AgentControls";
 import type { PickerRefreshResult } from "./composer/ModelProfilePicker";
 import { ProfileEditorModal } from "./composer/ProfileEditorModal";
 import {
+  applyDraftOverrideToBot,
   applyOptimisticControlPatch,
   draftOverrideFromPatch,
   nextCycleId,
@@ -220,6 +221,7 @@ function ChatComposer({
   const toast = useToast();
   const menu = useMenu();
   const upload = useRpc(uploadRpc);
+  const ensureHome = useRpc(ensureBotHomeRpc);
   const tokens = nativeTokens(colors);
   const { height: windowHeight } = useWindowDimensions();
   const drafts = useDraftStore();
@@ -241,7 +243,7 @@ function ChatComposer({
   const queuePaused = useQueuePaused(draftKey);
   const queueFailedPaused = useQueueFailedPaused(draftKey);
   const [drain, setDrain] = useState<QueueDrainState>(() => queuePaused ? "stopped" : queueFailedPaused ? "paused" : "idle");
-  const [commandState, setCommandState] = useState<{ agentId: string; commands: SlashCommand[]; error: string | null } | null>(null);
+  const [commandState, setCommandState] = useState<{ key: string; commands: SlashCommand[]; error: string | null } | null>(null);
   const [activeCommand, setActiveCommand] = useState(0);
   const [commandsDismissed, setCommandsDismissed] = useState(false);
   const [optimisticPatch, setOptimisticPatch] = useState<ChatConfigPatch | null>(null);
@@ -670,36 +672,48 @@ function ChatComposer({
   // ------------------------------------------------------------ /commands
 
   // Selection events lag typing by a render; without one yet, assume the caret is at the end.
-  const slash = agentId ? commandQuery(text, cursor ?? text.length) : null;
+  const slash = commandQuery(text, cursor ?? text.length);
   const query = slash?.query ?? null;
   const commandsVisible = query !== null && !commandsDismissed;
   useEffect(() => {
     if (query === null) setCommandsDismissed(false);
     setActiveCommand(0);
   }, [query]);
+  const draftBot = agentId ? null : applyDraftOverrideToBot(bot, draftOverride);
+  const commandKey = draftBot ? JSON.stringify([draftKey, draftBot.cwd, draftBot.provider, draftBot.model, draftBot.modeId, draftBot.thinkingOptionId]) : draftKey;
+  const currentCommands = commandState?.key === commandKey ? commandState : null;
   useEffect(() => {
-    if (!commandsVisible || !agentId || !host.api || commandState?.agentId === agentId) return;
+    if (!commandsVisible || !host.api || (currentCommands && !currentCommands.error)) return;
     const api = host.api;
-    let promise = commandCache.get(agentId);
+    const load = async () => {
+      if (!draftBot) return api.agents.ref(agentId!).commands();
+      const { provider, modeId, thinkingOptionId } = draftBot;
+      const cwd = draftBot.cwd || (await ensureHome({ botId: draftBot.id })).path;
+      const model = draftBot.model ?? await resolveDefaultModel(api, provider);
+      // The SDK forwards draftConfig to list_commands_request but only types requestId.
+      const options = {
+        requestId: undefined,
+        draftConfig: { provider, cwd, model, modeId: modeId ?? undefined, thinkingOptionId: thinkingOptionId ?? undefined },
+      };
+      return api.agents.ref(draftKey).commands(options);
+    };
+    let promise = commandCache.get(commandKey);
     if (!promise) {
-      promise = api.agents
-        .ref(agentId)
-        .commands()
+      promise = load()
         .then((result) => ({ commands: result.commands as SlashCommand[], error: result.error }))
         .catch((error: unknown) => ({ commands: [], error: errorText(error) }));
-      commandCache.set(agentId, promise);
-      // Don't cache failures: the next chat visit asks again.
-      void promise.then((result) => result.error && commandCache.delete(agentId));
+      commandCache.set(commandKey, promise);
+      void promise.then((result) => (draftBot || result.error) && commandCache.delete(commandKey));
     }
     let alive = true;
-    void promise.then((result) => alive && setCommandState({ agentId, ...result }));
+    void promise.then((result) => alive && setCommandState({ key: commandKey, ...result }));
     return () => {
       alive = false;
     };
-  }, [commandsVisible, agentId, host.api]);
-  const providerCommands = commandState?.agentId === agentId ? commandState.commands : [];
+  }, [commandsVisible, commandKey, host.api]);
+  const providerCommands = currentCommands?.commands ?? [];
   const clientCommands: readonly SlashCommand[] =
-    commandsVisible && onClientCommand
+    commandsVisible && agentId && onClientCommand
       ? CLIENT_SLASH_COMMANDS.map((command) => ({
           ...command,
           description:
@@ -709,9 +723,9 @@ function ChatComposer({
         }))
       : [];
   const localCommands: readonly SlashCommand[] = [...clientCommands, ...(host.isLocal ? PLUGIN_COMMANDS : [])];
-  const commandList = commandsVisible && slash ? filterCommands(commandsAt(slash.position, localCommands, providerCommands), slash.query) : [];
+  const commandList = commandsVisible && slash ? filterCommands(commandsAt(agentId ? slash.position : "inline", localCommands, providerCommands), slash.query) : [];
   // A "/" mid-sentence is often a path or a ratio, not a skill: open the menu there only when a skill matches.
-  const menuVisible = commandsVisible && !(slash?.position === "inline" && commandState?.agentId === agentId && !commandState.error && commandList.length === 0);
+  const menuVisible = commandsVisible && !(slash?.position === "inline" && currentCommands && !currentCommands.error && commandList.length === 0);
   const selectCommand = (command: SlashCommand) => {
     if (command.clientKind && command.execution === "immediate" && agentId && host.api && onClientCommand && !loading && !hasAttachments) {
       void runClientCommand(command as ClientSlashCommand);
@@ -941,8 +955,8 @@ function ChatComposer({
               colors={colors}
               commands={commandList}
               activeIndex={activeCommand}
-              loading={commandState?.agentId !== agentId}
-              error={commandState?.agentId === agentId ? commandState.error : null}
+              loading={!currentCommands}
+              error={currentCommands?.error ?? null}
               onHover={setActiveCommand}
               onSelect={selectCommand}
             />
