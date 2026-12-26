@@ -139,8 +139,8 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   const viewKey = "@paseo-bots:native-chat";
   const nativeChat = useSyncExternalStore(
     (listener) => device.subscribe(listener),
-    () => device.readItemSync(viewKey) === "true",
-    () => false,
+    () => device.readItemSync(viewKey) !== "false",
+    () => true,
   );
   const sidebarKey = "@paseo-bots:sidebar-collapsed";
   const sidebarCollapsed = useSyncExternalStore(

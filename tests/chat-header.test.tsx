@@ -3,6 +3,7 @@ import type { PluginOpenScreenInput, PluginScreenProps } from "@getpaseo/plugin/
 import { describe, expect, it, vi } from "vitest";
 import { BotsSurface } from "../client/BotsSurface";
 import { DeviceStore } from "../client/device-store";
+import type { DeviceStorageValues } from "../shared/device-storage";
 import type { MenuSpec } from "../client/ui/Menu";
 import { makeBot } from "./helpers";
 
@@ -91,13 +92,14 @@ const colors = {
 
 describe("chat header", () => {
   let revision = 0;
-  const mount = async (compact: boolean) => {
-    device.update({ status: "ready", revision: String(++revision), values: { items: {} }, save: async () => true, reload: async () => {} });
+  const mount = async (compact: boolean, nativeChat?: boolean) => {
+    const items: DeviceStorageValues["items"] = nativeChat === undefined ? {} : { "@paseo-bots:native-chat": { value: String(nativeChat), updatedAt: Date.now() } };
+    device.update({ status: "ready", revision: String(++revision), values: { items }, save: async () => true, reload: async () => {} });
     const navigation = { openAgent: vi.fn(), openWorkspace: vi.fn() };
     const openScreen = vi.fn<(input: PluginOpenScreenInput) => void>();
     const props = {
       theme: { colors }, host: { id: host.key, label: "Local" }, layout: { compact, platform: "android" },
-      params: { botId: bot.id, ...(compact ? { draftId: "draft" } : { chatId: "existing", panel: "open" }) },
+      params: { botId: bot.id, ...(compact ? { draftId: `draft-${revision}` } : { chatId: "existing", panel: "open" }) },
       navigation,
     } as unknown as PluginScreenProps;
     let root!: ReactTestRenderer;
@@ -132,7 +134,7 @@ describe("chat header", () => {
   });
 
   it("keeps bot actions clean, embeds temporary attach chat with a 1-tap return bar, and shifts only side columns", async () => {
-    const { root, navigation, press, header, choose } = await mount(false);
+    const { root, navigation, press, header, choose } = await mount(false, false);
     const padding = () => root.root.find((node) => node.props.collapsable === false && node.props.style?.paddingBottom !== undefined).props.style.paddingBottom;
     expect(padding()).toBe(280);
     expect((await header()).slice(0, 4)).toMatchObject([
@@ -175,8 +177,25 @@ describe("chat header", () => {
     act(() => root.unmount());
   });
 
+  it("uses the Bots composer for the first send and full Paseo chat by default afterwards", async () => {
+    const { root, props, openScreen } = await mount(true);
+    const composer = root.root.findByType("Composer" as never);
+    expect(composer.props.agentId).toBeNull();
+    await act(async () => { await composer.props.onStart({ text: "hello", messageId: "first" }); });
+    const { params } = openScreen.mock.calls.at(-1)![0];
+    await act(async () => {
+      root.update(<BotsSurface key="created" {...props} screen="bot-chat" params={params!} openScreen={openScreen} />);
+    });
+    const chat = root.root.findByProps({ testID: "bots-paseo-chat" });
+    expect(chat.props.agentId).toBe("created");
+    expect(chat.props.composer).not.toBe(false);
+    expect(root.root.findAllByType("Composer" as never)).toHaveLength(0);
+    expect(root.root.findAllByProps({ testID: "bots-temporary-native-bar" })).toHaveLength(0);
+    act(() => root.unmount());
+  });
+
   it("embeds a newly created draft chat via composer attach with a 1-tap return bar on its compact route", async () => {
-    const { root, props, navigation, openScreen, header, press } = await mount(true);
+    const { root, props, navigation, openScreen, header, press } = await mount(true, false);
     const labels = (await header()).flatMap((item) => (item.kind === "separator" ? [] : [item.label]));
     expect(labels).not.toContain("Archive chat");
     expect(labels[0]).toBe("Open bot settings");
