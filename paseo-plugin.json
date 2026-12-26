@@ -18,6 +18,7 @@
     "assets/promo/11-routines.png",
     "assets/promo/12-chats.png"
   ],
+  "build": [["npm", "ci", "--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"]],
   "requirements": {
     "paseo": ">=0.18.0"
   },
