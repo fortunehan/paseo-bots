@@ -60,7 +60,7 @@ import { readRememberedBotSelection, writeRememberedBotSelection } from "./chat/
 import { composerDraftKey, type ClientSlashCommandKind } from "./chat/composer/logic";
 import { beginDraftCreation, startChatForAttachment } from "./chat/composer/draft-creation";
 import { createCustomChatLinkHandlers, createNativeChatLinkHandler, type ActiveChatFileContext, type FileLinkEvent, type NativeLinkEvent } from "./file-link-click";
-import type { FilePreviewTarget } from "./FilePreviewPane";
+import { nextFilePreviewRequest, type FilePreviewTarget } from "./FilePreviewPane";
 import type { ParsedFileLink } from "../shared/file-link";
 
 type Colors = PluginTheme["colors"];
@@ -1407,7 +1407,7 @@ function SelectedChat({ visible, active, streamMounted, colors, theme, bot, libr
       return;
     }
     // Every click reads the file again, so an edited, deleted or restored file shows as it is now.
-    const preview = (link: ParsedFileLink) => setFilePreview((current) => ({ ...link, agentId: chatId, request: (current?.request ?? 0) + 1 }));
+    const preview = (link: ParsedFileLink) => setFilePreview({ ...link, agentId: chatId, request: nextFilePreviewRequest() });
     nativeFilePreviewRef.current = preview;
     return () => { if (nativeFilePreviewRef.current === preview) nativeFilePreviewRef.current = null; };
   }, [nativeFilePreviewRef, canPreviewFiles, chatId]);

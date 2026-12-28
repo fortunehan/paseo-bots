@@ -77,6 +77,22 @@ describe("FilePreviewPane", () => {
     expect(read).toHaveBeenCalledTimes(4);
   });
 
+  it("reads again when the pane is closed and reopened while the first read is still pending", async () => {
+    const pane = mount();
+    let finish!: () => void;
+    const late = new Promise<void>((resolve) => { finish = resolve; });
+    read.mockImplementationOnce(async () => { await late; return md("# v1"); });
+    await pane.show(target(1));
+    await pane.show(null);
+    // The file is now v2; the click numbering of the reopened pane starts over, as it did before r3.
+    read.mockResolvedValueOnce(md("# v2"));
+    await pane.show(target(1));
+    await act(async () => { finish(); });
+    await settle();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(pane.markdown()).toBe("# v2");
+  });
+
   it("offers Retry after a failed read, without closing the pane", async () => {
     const pane = mount();
     read.mockRejectedValueOnce(new Error("File not found: /ws/report.md"));

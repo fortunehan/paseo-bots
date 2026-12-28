@@ -2,11 +2,18 @@ import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import * as fsPromises from "node:fs/promises";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatControls } from "../server/chat-controls";
-import { chatFilePreviewKind, isExcludedPreviewPath, PREVIEW_EXCLUSIONS, readChatFilePreview } from "../server/file-preview";
+import { chatFilePreviewKind, isExcludedPreviewPath, isWithinPath, PREVIEW_EXCLUSIONS, readChatFilePreview } from "../server/file-preview";
 import { CHAT_FILE_PREVIEW_MAX_BYTES } from "../shared/rpc";
 import { fakeHost, makeBot } from "./helpers";
+
+// Spy on the reader's open() without changing what it does, to prove excluded files are never opened.
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, open: vi.fn(actual.open) };
+});
 
 let base: string;
 let home: string;
@@ -64,8 +71,10 @@ describe("readChatFilePreview", () => {
     // Links that lead out of the roots fail the real-path check first; either way nothing is read.
     await expect(readChatFilePreview(join(home, "link.md"), options())).rejects.toThrow(/symbolic link|home folder or \/tmp/);
     await expect(readChatFilePreview(join(home, "linked-dir", "secret.md"), options())).rejects.toThrow(/symbolic link|home folder or \/tmp/);
-    await symlink(tmp, join(home, "tmp-inside"));
-    await expect(readChatFilePreview(join(home, "tmp-inside", "page.html"), options())).rejects.toThrow(/symbolic link/);
+    await mkdir(join(tmp, "sub"));
+    await writeFile(join(tmp, "sub", "page.html"), "<p>sub</p>");
+    await symlink(join(tmp, "sub"), join(home, "tmp-sub"));
+    await expect(readChatFilePreview(join(home, "tmp-sub", "page.html"), options())).rejects.toThrow(/symbolic link/);
     await expect(readChatFilePreview(join(home, "inside-link.md"), options())).rejects.toThrow(/symbolic link/);
     // Like /tmp -> /private/tmp: the root is a link, the file below it is not.
     await symlink(tmp, join(base, "tmp-link"));
@@ -119,12 +128,38 @@ describe("readChatFilePreview", () => {
       const roots = { roots: ["/tmp"], home: "/nonexistent-home" };
       const real = await realpath(dir);
       expect(real.startsWith("/private/tmp/")).toBe(true);
-      for (const path of [join(dir, "Report.md"), join(real, "Report.md"), join(dir, "REPORT.MD"), join(real.toUpperCase().replace("/PRIVATE/TMP", "/private/tmp"), "report.md")]) {
+      for (const path of [join(dir, "Report.md"), join(real, "Report.md"), join(dir, "REPORT.MD"), join(real.toUpperCase().replace("/PRIVATE/TMP", "/private/tmp"), "report.md"), join(dir.toUpperCase(), "Report.md")]) {
         await expect(readChatFilePreview(path, roots), path).resolves.toMatchObject({ kind: "markdown", text: "# Same" });
       }
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+
+  it("never opens a wildcard-excluded file whose name holds a line separator", async () => {
+    const opened = vi.mocked(fsPromises.open);
+    for (const separator of ["\n", "\r", "\u2028", "\u2029"]) {
+      for (const name of [`.env.line${separator}break.md`, `id_rsa${separator}copy.md`, `a${separator}b.pem`]) {
+        const file = join(home, name);
+        await writeFile(file, "PRIVATE");
+        opened.mockClear();
+        const preview = await readChatFilePreview(file, options());
+        expect(preview.kind, JSON.stringify(name)).toBe("excluded");
+        expect(preview.text, JSON.stringify(name)).toBeUndefined();
+        expect(opened, JSON.stringify(name)).not.toHaveBeenCalled();
+      }
+    }
+    opened.mockClear();
+    await readChatFilePreview(join(home, "project", "drafts", "report.md"), options());
+    expect(opened).toHaveBeenCalledTimes(1);
+  });
+
+  it("compares roots exactly: /x/Home never admits /x/HOME", () => {
+    expect(isWithinPath("/x/Home", "/x/Home/report.md")).toBe(true);
+    expect(isWithinPath("/x/Home", "/x/Home")).toBe(true);
+    expect(isWithinPath("/x/Home", "/x/HOME/report.md")).toBe(false);
+    expect(isWithinPath("/x/Home", "/x/home/report.md")).toBe(false);
+    expect(isWithinPath("/x/Home", "/x/House/report.md")).toBe(false);
   });
 
   it("names the preview kinds by extension", () => {

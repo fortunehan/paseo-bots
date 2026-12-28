@@ -35,7 +35,8 @@ export const PREVIEW_EXCLUSIONS = {
 
 const EXCLUDED_NAME = new RegExp(
   `^(?:${PREVIEW_EXCLUSIONS.fileNames.map((name) => name.split("*").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")).join("|")})$`,
-  "i",
+  // `s`: a `*` also matches line separators, which file names may contain.
+  "is",
 );
 
 function segments(path: string): string[] {
@@ -84,13 +85,12 @@ export function chatFilePreviewKind(path: string): ChatFilePreviewKind {
   return KINDS[extname(path).toLowerCase()] ?? "other";
 }
 
-/** macOS and Windows file systems ignore case by default; compare names there without it. */
-const FOLD = process.platform === "darwin" || process.platform === "win32";
-const fold = (path: string) => (FOLD ? path.toLowerCase() : path);
-
-/** `path` is `root` or below it. */
-function within(root: string, path: string): boolean {
-  const rel = relative(fold(root), fold(path));
+/**
+ * `path` is `root` or below it, compared exactly. Callers pass real paths, which carry each name's case on
+ * disk, so a case-sensitive volume's `/x/HOME` is never taken for `/x/Home`.
+ */
+export function isWithinPath(root: string, path: string): boolean {
+  const rel = relative(root, path);
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
@@ -126,9 +126,10 @@ export async function readChatFilePreview(path: string, options: ChatFilePreview
   const realTarget = await realOrNull(target);
   if (!realTarget) throw notFound(path);
   const realRoots = (await Promise.all(roots.map(realOrNull))).filter((root): root is string => root !== null);
-  if (!realRoots.some((root) => root !== realTarget && within(root, realTarget))) throw outside();
+  if (!realRoots.some((root) => root !== realTarget && isWithinPath(root, realTarget))) throw outside();
 
-  // Symbolic links are allowed only at a root or above it (such as /tmp itself), never below.
+  // A symbolic link on the way is allowed only as an alias of a root or of a folder above one (/tmp, /var),
+  // judged by its real path; never one that leads below a root.
   const parts = segments(target);
   let current = target.startsWith("/") ? "/" : "";
   for (const [index, part] of parts.entries()) {
@@ -138,7 +139,11 @@ export async function readChatFilePreview(path: string, options: ChatFilePreview
       throw error;
     });
     const last = index === parts.length - 1;
-    if (info.isSymbolicLink() && (last || !roots.some((root) => within(current, root)))) throw linked();
+    if (info.isSymbolicLink()) {
+      if (last) throw linked();
+      const real = await realOrNull(current);
+      if (!real || !realRoots.some((root) => isWithinPath(real, root))) throw linked();
+    }
     if (last && info.isDirectory()) throw notRegular();
     if (last && !info.isFile()) throw notRegular();
   }
@@ -150,7 +155,7 @@ export async function readChatFilePreview(path: string, options: ChatFilePreview
     path: target,
     name: basename(target),
     kind: chatFilePreviewKind(target),
-    workspacePath: realWorkspace && realWorkspace !== realTarget && within(realWorkspace, realTarget)
+    workspacePath: realWorkspace && realWorkspace !== realTarget && isWithinPath(realWorkspace, realTarget)
       ? relative(realWorkspace, realTarget).split(sep).join("/")
       : target,
   };

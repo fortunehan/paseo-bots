@@ -19,6 +19,13 @@ export const FILE_PREVIEW_TEST_ID = "bots-file-preview";
 /** A local file a native chat linked to, previewed beside the chat. `request` counts the clicks on it. */
 export type FilePreviewTarget = ParsedFileLink & { agentId: string; request: number };
 
+let filePreviewRequests = 0;
+
+/** A number never handed out before in this app session, for a click on a file link or a pane opening. */
+export function nextFilePreviewRequest(): number {
+  return ++filePreviewRequests;
+}
+
 /** Below this width the preview sits under the chat instead of beside it. */
 export const FILE_PREVIEW_SIDE_MIN_WIDTH = 760;
 
@@ -85,8 +92,10 @@ export function FilePreviewPane({ colors, target, placement, onClose, onOpenInWo
   const t = useStrings(surfaceStrings);
   const tokens = nativeTokens(colors);
   const read = useRpc(chatFilePreviewRpc);
+  // A pane opened again must not join a read the closed one left running.
+  const [opening] = useState(nextFilePreviewRequest);
   const file = useQuery({
-    queryKey: ["paseo-bots", "file-preview", target.agentId, target.path, target.request],
+    queryKey: ["paseo-bots", "file-preview", target.agentId, target.path, opening, target.request],
     queryFn: () => read({ agentId: target.agentId, path: target.path }),
     retry: false,
     staleTime: 0,
