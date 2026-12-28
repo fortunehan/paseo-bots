@@ -1040,7 +1040,7 @@ function useRingClock() {
  * Paseo's StatusRing: a 6pt dot inside a 12pt ring (1.5 stroke, track at 0.3) with a
  * quarter arc at 0.9 turning every 900ms, in a 14pt frame that knocks out `backdrop`.
  */
-function StatusRing({ color, backdrop }: { color: string; backdrop?: string }) {
+export function StatusRing({ color, backdrop }: { color: string; backdrop?: string }) {
   const nativeRing = Platform.OS !== "web";
   const rotate = useRingClock();
   useEffect(() => {

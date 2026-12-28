@@ -11,17 +11,17 @@ const chats = ["first", "second", "third"].map((id, i) => ({
 }));
 const listUi = { ...DEFAULT_BOT_LIST_UI, sidebarBots: [bot.id], pinnedChats: [{ botId: bot.id, chatId: "first" }] };
 
-const pulse = vi.hoisted(() => ({ start: vi.fn(), stop: vi.fn() }));
+const loop = vi.hoisted(() => vi.fn(() => ({ start: vi.fn(), stop: vi.fn() })));
 vi.mock("react-native", () => ({
   View: "View", Text: "Text", Platform: { OS: "web", select: ({ web }: { web: string }) => web },
-  Animated: { View: "AnimatedView", Value: class {}, timing: vi.fn(), sequence: vi.fn(), loop: () => pulse },
+  Animated: { View: "AnimatedView", Value: class {}, timing: vi.fn(), sequence: vi.fn(), loop },
 }));
 vi.mock("@getpaseo/plugin/client/ui", () => ({ ScrollView: "ScrollView", SidebarRow: "SidebarRow" }));
 vi.mock("../client/ui/Menu", () => ({ MenuEntries: "MenuEntries" }));
 vi.mock("../client/ui/Tooltip", () => ({ tooltip: () => ({}) }));
 vi.mock("../client/typography", () => ({ ui: (size: number) => size }));
 vi.mock("../client/Avatar", () => ({ Avatar: "Avatar" }));
-vi.mock("../client/BotSidebar", () => ({ ChatStatusSlot: "ChatStatusSlot" }));
+vi.mock("../client/BotSidebar", () => ({ ChatStatusSlot: "ChatStatusSlot", StatusRing: "StatusRing" }));
 vi.mock("../client/data", () => ({
   useBotHost: () => ({ online: true, key: "local" }), useBotChats: () => ({ data: chats }), useChatInvalidation: vi.fn(),
 }));
@@ -60,13 +60,13 @@ it.each([false, true])("opens the picker before navigating (compact: %s)", async
   await act(() => { badges = create(counts); });
   expect(badges.root.findAllByProps({ accessible: true }).map(n => n.props.accessibilityLabel)).toEqual(["Done: 3"]);
   const Counts = counts.type;
-  pulse.start.mockClear();
-  pulse.stop.mockClear();
   await act(() => badges.update(<Counts {...counts.props} chats={[{ status: "running" }, ...chats]} />));
-  expect(badges.root.findAll(n => n.props.style?.width === 7 && n.props.style.height === 7)).toHaveLength(2);
-  expect(pulse.start).toHaveBeenCalledTimes(1);
+  const rings = badges.root.findAllByType("StatusRing" as never);
+  expect(rings.map(n => n.props)).toEqual([{ color: expect.any(String) }]);
+  expect(badges.root.findAll(n => n.props.style?.width === 7 && n.props.style.height === 7)).toHaveLength(1);
+  expect(badges.root.findAll(n => n.props.accessibilityLabel === "Working: 1")).toHaveLength(1);
+  expect(loop).not.toHaveBeenCalled();
   await act(() => badges.update(<Counts {...counts.props} chats={[]} />));
-  expect(pulse.stop).toHaveBeenCalledTimes(1);
   expect(badges.toJSON()).toBeNull();
   await act(() => badges.unmount());
   row.props.onPress();
