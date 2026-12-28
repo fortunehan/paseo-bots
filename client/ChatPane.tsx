@@ -28,6 +28,7 @@ import { HeaderButton } from "./ui/HeaderButton";
 import { useStrings } from "./i18n";
 import { surfaceStrings } from "./i18n/surface";
 import { CUSTOM_CHAT_TEST_ID, NATIVE_CHAT_TEST_ID } from "./file-link-click";
+import { FilePreviewPane, filePreviewPlacement, type FilePreviewTarget } from "./FilePreviewPane";
 
 type Colors = PluginTheme["colors"];
 
@@ -91,6 +92,8 @@ export interface ChatPaneProps {
   nativeChat?: boolean;
   /** Exits the temporary embedded Paseo view opened for mobile attachments. */
   onExitTemporaryNative?(): void;
+  /** A file linked from the native chat, previewed beside it (or under it on narrow screens). */
+  filePreview?: { target: FilePreviewTarget; onClose(): void; onOpenInWorkspace?(path: string): void } | null;
   onClientCommand?(kind: ClientSlashCommandKind): void | Promise<void>;
   /** Shows another chat of this bot (a routine run's own chat). */
   onOpenChat(chatId: string): void;
@@ -115,7 +118,7 @@ export interface OutgoingMessage {
   attachments: ReturnType<typeof toWire>["attachments"];
 }
 
-export function ChatPane({ colors, theme, playAudio, bot, host, chat, chatId, active = true, streamMounted = active, onActivity, panelOpen, layout, keyboardOpen, typeVersion, hostHeader = false, onBack, onBotMenu, onTogglePanel, onStart, onAttachNative, providerEntry, providers, profiles, providerControls, onRefreshProviders, onSaveProfile, onDeleteProfile, onSetOptions, draftOverride, onDraftOverride, onConfigureChat, supportsProviderSwitching, stagedSwitch, onStageSwitch, onSwitchProvider, forkId, onFork, nativeChat, onExitTemporaryNative, onClientCommand, onOpenChat, onOpenBotChat, onOpenInPaseo, drift, onNewChat, onOpenAgentInPaseo }: ChatPaneProps) {
+export function ChatPane({ colors, theme, playAudio, bot, host, chat, chatId, active = true, streamMounted = active, onActivity, panelOpen, layout, keyboardOpen, typeVersion, hostHeader = false, onBack, onBotMenu, onTogglePanel, onStart, onAttachNative, providerEntry, providers, profiles, providerControls, onRefreshProviders, onSaveProfile, onDeleteProfile, onSetOptions, draftOverride, onDraftOverride, onConfigureChat, supportsProviderSwitching, stagedSwitch, onStageSwitch, onSwitchProvider, forkId, onFork, nativeChat, onExitTemporaryNative, filePreview, onClientCommand, onOpenChat, onOpenBotChat, onOpenInPaseo, drift, onNewChat, onOpenAgentInPaseo }: ChatPaneProps) {
   const t = useStrings(surfaceStrings);
   const subagents = useChatSubagents(host, chatId, active);
   const running = chat.agent?.status === "running" || chat.agent?.status === "initializing";
@@ -129,6 +132,8 @@ export function ChatPane({ colors, theme, playAudio, bot, host, chat, chatId, ac
   const [revealBookmark, setRevealBookmark] = useState(() => pendingBookmarkReveal(host.key, bot.id, chatId));
   useEffect(() => { takeBookmarkReveal(host.key, bot.id, chatId); }, [host.key, bot.id, chatId]);
   const [findOpen, setFindOpen] = useState(false);
+  const [nativeWidth, setNativeWidth] = useState(0);
+  const previewPlacement = filePreviewPlacement(nativeWidth, layout.compact);
   const draftStore = useDraftStore();
   const [stepsLevel, setStepsLevel] = useAgentStepsLevel();
   useEffect(() => setFindOpen(false), [chatId]);
@@ -204,7 +209,26 @@ export function ChatPane({ colors, theme, playAudio, bot, host, chat, chatId, ac
               </Pressable>
             </View>
           ) : null}
-          <AgentChat testID={NATIVE_CHAT_TEST_ID} key={chatId} agentId={chatId} hostId={host.key} />
+          <View
+            style={{ flex: 1, minHeight: 0, flexDirection: filePreview && previewPlacement === "side" ? "row" : "column" }}
+            onLayout={(event) => setNativeWidth(event.nativeEvent.layout.width)}
+          >
+            <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+              <AgentChat testID={NATIVE_CHAT_TEST_ID} key={chatId} agentId={chatId} hostId={host.key} />
+            </View>
+            {filePreview ? (
+              <View style={previewPlacement === "side" ? { width: "50%", maxWidth: 900, minWidth: 320 } : { height: "55%", minHeight: 200 }}>
+                <FilePreviewPane
+                  key={filePreview.target.path}
+                  colors={colors}
+                  target={filePreview.target}
+                  placement={previewPlacement}
+                  onClose={filePreview.onClose}
+                  onOpenInWorkspace={filePreview.onOpenInWorkspace}
+                />
+              </View>
+            ) : null}
+          </View>
         </>
       ) : (
       <View testID={CUSTOM_CHAT_TEST_ID} style={{ flex: 1, minHeight: 0 }}>

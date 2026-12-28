@@ -1,9 +1,10 @@
 import type { PluginHookEvents, PluginServerContext } from "@getpaseo/plugin/server";
 import { replyNotification } from "../shared/notify";
-import { chatCapabilitiesRpc, chatConfigureRpc, chatRenameRpc, chatSeenRpc, chatSuggestTitleRpc, chatSwitchProviderRpc } from "../shared/rpc";
+import { chatCapabilitiesRpc, chatConfigureRpc, chatFilePreviewRpc, chatRenameRpc, chatSeenRpc, chatSuggestTitleRpc, chatSwitchProviderRpc } from "../shared/rpc";
 import type { EndedTurn } from "./activity";
 import { suggestChatTitle } from "./chat-title";
 import type { DaemonControl } from "./daemon-control";
+import { readChatFilePreview, type ChatFileRoots } from "./file-preview";
 import type { BotsHost } from "./host";
 
 /** A chat the app reported as on screen counts as watched for this long without a refresh. */
@@ -50,12 +51,25 @@ export class ChatControls {
     server.handle(chatCapabilitiesRpc, async () => ({
       providerSwitching: (await this.daemon.supportsProviderSwitching?.()) === true,
     }));
+    server.handle(chatFilePreviewRpc, async ({ agentId, path }) => {
+      if (!(await this.host.botIdOf(agentId))) throw new Error("Only bot chats can preview files here.");
+      return readChatFilePreview(path, await this.fileRoots(agentId));
+    });
     server.handle(chatSwitchProviderRpc, async ({ agentId, ...input }) => {
       if (!(await this.host.botIdOf(agentId))) throw new Error("Only bot chats can switch providers here.");
       if (!this.daemon.switchAgentProvider) throw new Error("Provider switching is unavailable on this host.");
       const result = await this.daemon.switchAgentProvider(agentId, input);
       return { ok: true, ...(result.queued ? { queued: true } : {}) };
     });
+  }
+
+  /** The chat agent's workspace folder and working directory, from the daemon, never from the client. */
+  async fileRoots(agentId: string): Promise<ChatFileRoots> {
+    const paseo = this.host.paseo;
+    const agent = (await paseo?.agents.ref(agentId).refresh().catch(() => null))?.agent;
+    if (!paseo || !agent) throw new Error("This chat is not available.");
+    const workspace = agent.workspaceId ? await paseo.workspaces.ref(agent.workspaceId).refresh().catch(() => null) : null;
+    return { workspaceDirectory: workspace?.workspaceDirectory || null, cwd: agent.cwd || null };
   }
 
   async seen(agentIds: readonly string[], visible: boolean): Promise<{ cleared: number }> {

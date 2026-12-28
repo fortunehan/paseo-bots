@@ -1,11 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   createCustomChatLinkHandlers,
+  createNativeChatLinkHandler,
   CUSTOM_CHAT_TEST_ID,
+  LINK_HREF_ATTRIBUTE,
   NATIVE_CHAT_TEST_ID,
   type ActiveChatFileContext,
   type FileLinkEvent,
   type FileLinkNode,
+  type NativeLinkEvent,
+  type NativeLinkNode,
   type WorkspaceLayoutHandle,
 } from "../client/file-link-click";
 
@@ -269,5 +273,127 @@ describe("createCustomChatLinkHandlers", () => {
     handlers.blockDefault(aux.event);
     expect(aux.preventDefault).toHaveBeenCalledTimes(1);
     expect(aux.stopPropagation).toHaveBeenCalledTimes(1);
+  });
+});
+
+type DomStub = NativeLinkNode & { attrs: Record<string, string>; parent: DomStub | null };
+
+/** A minimal element: attributes and `closest` for `[attr]` and `[data-testid="..."]` selectors. */
+function element(attrs: Record<string, string>, parent: DomStub | null = null): DomStub {
+  const node: DomStub = {
+    attrs,
+    parent,
+    getAttribute: (name) => node.attrs[name] ?? null,
+    closest(selector) {
+      const testId = /^\[data-testid="([^"]+)"\]$/.exec(selector);
+      const attr = /^\[([a-z-]+)\]$/.exec(selector);
+      for (let current: DomStub | null = node; current; current = current.parent) {
+        if (testId && current.attrs["data-testid"] === testId[1]) return current;
+        if (attr && attr[1]! in current.attrs) return current;
+      }
+      return null;
+    },
+  };
+  return node;
+}
+
+/** A better-paseo link as React Native Web renders it: a span with the target, and the label span inside it. */
+function chatLink(containerTestId: string | null, href: string) {
+  const container = element(containerTestId ? { "data-testid": containerTestId } : {});
+  const link = element({ [LINK_HREF_ATTRIBUTE]: href, "data-bclinkarrow": "" }, element({}, container));
+  return element({ "data-bclabel": "" }, link);
+}
+
+function nativeSetup(options: { canPreview?: boolean; touchFirst?: boolean; selection?: boolean } = {}) {
+  const onPreview = vi.fn();
+  const handler = createNativeChatLinkHandler({
+    canPreview: () => options.canPreview ?? true,
+    onPreview,
+    touchFirst: () => options.touchFirst ?? false,
+    hasSelection: () => options.selection ?? false,
+  });
+  const click = (target: NativeLinkNode | null, overrides: Partial<NativeLinkEvent> = {}) => {
+    const event = { target, preventDefault: vi.fn(), stopPropagation: vi.fn(), stopImmediatePropagation: vi.fn(), button: 0, isTrusted: true, pointerType: "mouse", ...overrides };
+    handler(event);
+    return event;
+  };
+  return { onPreview, click };
+}
+
+describe("createNativeChatLinkHandler", () => {
+  it("previews a local file link in the native chat instead of letting better-paseo open it", () => {
+    const { onPreview, click } = nativeSetup();
+    for (const [href, path] of [
+      ["file:/Users/alice/project/drafts/report.md", "/Users/alice/project/drafts/report.md"],
+      ["file:/Users/alice/other/page.html", "/Users/alice/other/page.html"],
+      ["file:C:/Users/alice/notes.md", "C:/Users/alice/notes.md"],
+    ] as const) {
+      const event = click(chatLink(NATIVE_CHAT_TEST_ID, href));
+      expect(event.preventDefault, href).toHaveBeenCalledTimes(1);
+      expect(event.stopPropagation, href).toHaveBeenCalledTimes(1);
+      expect(event.stopImmediatePropagation, href).toHaveBeenCalledTimes(1);
+      expect(onPreview).toHaveBeenLastCalledWith(path);
+    }
+  });
+
+  it("leaves web links, relative targets and links outside the native chat to their own handlers", () => {
+    const { onPreview, click } = nativeSetup();
+    for (const target of [
+      chatLink(NATIVE_CHAT_TEST_ID, "https://example.com/report.md"),
+      chatLink(NATIVE_CHAT_TEST_ID, "mailto:alice@example.com"),
+      chatLink(NATIVE_CHAT_TEST_ID, "file:drafts/report.md"),
+      chatLink(CUSTOM_CHAT_TEST_ID, "file:/Users/alice/project/drafts/report.md"),
+      chatLink(null, "file:/Users/alice/project/drafts/report.md"),
+      element({ "data-bcpathhover": "" }, element({ "data-testid": NATIVE_CHAT_TEST_ID })),
+      null,
+    ]) {
+      const event = click(target);
+      expect(event.preventDefault).not.toHaveBeenCalled();
+      expect(event.stopPropagation).not.toHaveBeenCalled();
+    }
+    expect(onPreview).not.toHaveBeenCalled();
+  });
+
+  it("leaves Cmd/Ctrl/Shift/Alt, non-primary, touch, untrusted and already-handled clicks to better-paseo", () => {
+    const { onPreview, click } = nativeSetup();
+    const link = chatLink(NATIVE_CHAT_TEST_ID, "file:/Users/alice/project/drafts/report.md");
+    for (const overrides of [
+      { metaKey: true },
+      { ctrlKey: true },
+      { shiftKey: true },
+      { altKey: true },
+      { button: 1 },
+      { pointerType: "touch" },
+      { pointerType: "pen" },
+      { isTrusted: false },
+      { defaultPrevented: true },
+    ]) {
+      const event = click(link, overrides);
+      expect(event.preventDefault, JSON.stringify(overrides)).not.toHaveBeenCalled();
+      expect(event.stopPropagation, JSON.stringify(overrides)).not.toHaveBeenCalled();
+    }
+    expect(onPreview).not.toHaveBeenCalled();
+  });
+
+  it("leaves the click alone on touch-first devices, after a text selection, or when the chat can't preview here", () => {
+    const link = chatLink(NATIVE_CHAT_TEST_ID, "file:/Users/alice/project/drafts/report.md");
+    for (const options of [{ touchFirst: true }, { selection: true }, { canPreview: false }]) {
+      const { onPreview, click } = nativeSetup(options);
+      const event = click(link);
+      expect(event.preventDefault, JSON.stringify(options)).not.toHaveBeenCalled();
+      expect(onPreview).not.toHaveBeenCalled();
+    }
+  });
+
+  it("does not take over links in the custom chat, which keep opening in the workspace", () => {
+    const native = nativeSetup();
+    const custom = setup();
+    const { anchor } = custom.addInContainer(CUSTOM_CHAT_TEST_ID, "file:///Users/alice/project/src/a.ts");
+    const event = native.click(anchor as unknown as NativeLinkNode);
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    const click = makeEvent(anchor);
+    custom.handlers.onClick(click.event);
+    expect(custom.open).toHaveBeenLastCalledWith({ panelId: "paseo/file", params: { path: "src/a.ts" } });
+    expect(native.onPreview).not.toHaveBeenCalled();
   });
 });

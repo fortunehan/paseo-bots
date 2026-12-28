@@ -120,3 +120,64 @@ export function createCustomChatLinkHandlers(deps: {
 
   return { onClick, blockDefault };
 }
+
+/** better-paseo puts a chat link's target on its element: `file:<absolute path>` for a local file. */
+export const LINK_HREF_ATTRIBUTE = "data-bclinkhref";
+
+export type NativeLinkNode = {
+  getAttribute(name: string): string | null;
+  closest?(selector: string): NativeLinkNode | null;
+  parentElement?: NativeLinkNode | null;
+};
+
+export type NativeLinkEvent = {
+  preventDefault(): void;
+  stopPropagation(): void;
+  stopImmediatePropagation?(): void;
+  isTrusted?: boolean;
+  defaultPrevented?: boolean;
+  button?: number;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
+  shiftKey?: boolean;
+  altKey?: boolean;
+  /** Chromium's click is a PointerEvent; a tap reports "touch". */
+  pointerType?: string;
+  target: NativeLinkNode | null;
+};
+
+/** The local file a link in the native chat points at, or null for anything else (web links, other views). */
+export function nativeChatFilePath(target: NativeLinkNode | null): string | null {
+  const start = target?.closest ? target : target?.parentElement;
+  const link = start?.closest?.(`[${LINK_HREF_ATTRIBUTE}]`);
+  if (!link?.closest?.(`[data-testid="${NATIVE_CHAT_TEST_ID}"]`)) return null;
+  const href = link.getAttribute(LINK_HREF_ATTRIBUTE) ?? "";
+  if (!href.startsWith("file:")) return null;
+  const path = href.slice("file:".length);
+  return path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path) ? path : null;
+}
+
+/**
+ * A capture-phase click handler that previews local file links in the native chat (`AgentChat`) inside the
+ * Bots page, before better-paseo's own press handler opens them in the chat's background workspace. A
+ * modified, non-primary or touch click, a click that ends a text selection, or a chat that can't be previewed
+ * here (`canPreview` false) is left to better-paseo as before.
+ */
+export function createNativeChatLinkHandler(deps: {
+  canPreview(): boolean;
+  onPreview(path: string): void;
+  touchFirst?(): boolean;
+  hasSelection?(): boolean;
+}) {
+  return (event: NativeLinkEvent) => {
+    if (event.defaultPrevented || event.isTrusted === false) return;
+    if ((event.button !== undefined && event.button !== 0) || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (event.pointerType === "touch" || event.pointerType === "pen" || deps.touchFirst?.()) return;
+    const path = nativeChatFilePath(event.target);
+    if (!path || !deps.canPreview() || deps.hasSelection?.()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation?.();
+    deps.onPreview(path);
+  };
+}
