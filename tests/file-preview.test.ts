@@ -1,24 +1,26 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, realpath, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ChatControls } from "../server/chat-controls";
-import { chatFilePreviewKind, readChatFilePreview } from "../server/file-preview";
+import { chatFilePreviewKind, isExcludedPreviewPath, PREVIEW_EXCLUSIONS, readChatFilePreview } from "../server/file-preview";
+import { CHAT_FILE_PREVIEW_MAX_BYTES } from "../shared/rpc";
 import { fakeHost, makeBot } from "./helpers";
 
 let base: string;
-let workspace: string;
-let cwd: string;
+let home: string;
+let tmp: string;
 let outside: string;
 
 beforeEach(async () => {
   base = await mkdtemp(join(tmpdir(), "bots-file-preview-"));
-  workspace = join(base, "workspace");
-  cwd = join(base, "cwd");
+  home = join(base, "home");
+  tmp = join(base, "tmp");
   outside = join(base, "outside");
-  await Promise.all([mkdir(join(workspace, "drafts"), { recursive: true }), mkdir(cwd, { recursive: true }), mkdir(outside, { recursive: true })]);
-  await writeFile(join(workspace, "drafts", "report.md"), "# Report\n\nDone.");
-  await writeFile(join(cwd, "page.html"), "<h1>Hi</h1>");
+  await Promise.all([mkdir(join(home, "project", "drafts"), { recursive: true }), mkdir(tmp, { recursive: true }), mkdir(outside, { recursive: true })]);
+  await writeFile(join(home, "project", "drafts", "report.md"), "# Report\n\nDone.");
+  await writeFile(join(tmp, "page.html"), "<h1>Hi</h1>");
   await writeFile(join(outside, "secret.md"), "# Secret");
 });
 
@@ -26,51 +28,103 @@ afterEach(async () => {
   await rm(base, { recursive: true, force: true });
 });
 
-const roots = () => ({ workspaceDirectory: workspace, cwd });
+const options = (extra: { workspaceDirectory?: string | null; limit?: number } = {}) => ({ roots: [home, tmp], home, ...extra });
 
 describe("readChatFilePreview", () => {
-  it("reads Markdown as text and HTML as base64 under the workspace folder or the working directory", async () => {
-    const md = await readChatFilePreview(join(workspace, "drafts", "report.md"), roots());
+  it("reads Markdown as text and HTML as base64 under the home folder or /tmp", async () => {
+    const md = await readChatFilePreview(join(home, "project", "drafts", "report.md"), options({ workspaceDirectory: join(home, "project") }));
     expect(md).toMatchObject({ kind: "markdown", name: "report.md", text: "# Report\n\nDone.", size: 15, workspacePath: "drafts/report.md" });
-    const html = await readChatFilePreview(join(cwd, "page.html"), roots());
+    const html = await readChatFilePreview(join(tmp, "page.html"), options({ workspaceDirectory: join(home, "project") }));
     expect(html.kind).toBe("html");
     expect(Buffer.from(html.base64!, "base64").toString("utf8")).toBe("<h1>Hi</h1>");
-    expect(html.workspacePath).toBe(join(cwd, "page.html"));
+    expect(html.workspacePath).toBe(join(tmp, "page.html"));
   });
 
-  it("describes other files without reading them", async () => {
-    await writeFile(join(workspace, "clip.bin"), Buffer.alloc(64));
-    const other = await readChatFilePreview(join(workspace, "clip.bin"), roots(), 16);
-    expect(other).toMatchObject({ kind: "other", name: "clip.bin", size: 64 });
+  it("describes other files without reading them, whatever their size", async () => {
+    await writeFile(join(home, "clip.bin"), "");
+    await truncate(join(home, "clip.bin"), CHAT_FILE_PREVIEW_MAX_BYTES + 1);
+    const other = await readChatFilePreview(join(home, "clip.bin"), options());
+    expect(other).toMatchObject({ kind: "other", name: "clip.bin", size: CHAT_FILE_PREVIEW_MAX_BYTES + 1 });
     expect(other.text).toBeUndefined();
     expect(other.base64).toBeUndefined();
   });
 
-  it("refuses paths outside the chat's folders, relative paths and .. escapes", async () => {
-    await expect(readChatFilePreview(join(outside, "secret.md"), roots())).rejects.toThrow(/outside/);
-    await expect(readChatFilePreview(`${workspace}/../outside/secret.md`, roots())).rejects.toThrow(/outside/);
-    await expect(readChatFilePreview(`${workspace}/drafts/../drafts/report.md`, roots())).rejects.toThrow(/outside/);
-    await expect(readChatFilePreview("drafts/report.md", roots())).rejects.toThrow(/absolute/);
-    await expect(readChatFilePreview(workspace, roots())).rejects.toThrow(/outside/);
-    await expect(readChatFilePreview(join(workspace, "drafts", "report.md"), { workspaceDirectory: null, cwd: null })).rejects.toThrow(/outside/);
+  it("refuses paths outside the roots, relative paths and .. escapes", async () => {
+    await expect(readChatFilePreview(join(outside, "secret.md"), options())).rejects.toThrow(/home folder or \/tmp/);
+    await expect(readChatFilePreview(`${home}/../outside/secret.md`, options())).rejects.toThrow(/home folder or \/tmp/);
+    await expect(readChatFilePreview(`${home}/project/../project/drafts/report.md`, options())).rejects.toThrow(/home folder or \/tmp/);
+    await expect(readChatFilePreview("project/drafts/report.md", options())).rejects.toThrow(/absolute/);
+    await expect(readChatFilePreview(join(home, "project", "drafts", "report.md"), { roots: [], home })).rejects.toThrow(/home folder or \/tmp/);
   });
 
-  it("refuses symlinked files and files behind a symlinked folder", async () => {
-    await symlink(join(outside, "secret.md"), join(workspace, "link.md"));
-    await symlink(outside, join(workspace, "linked-dir"));
-    await symlink(join(workspace, "drafts", "report.md"), join(workspace, "inside-link.md"));
-    await expect(readChatFilePreview(join(workspace, "link.md"), roots())).rejects.toThrow(/symbolic link/);
-    await expect(readChatFilePreview(join(workspace, "linked-dir", "secret.md"), roots())).rejects.toThrow(/symbolic link/);
-    await expect(readChatFilePreview(join(workspace, "inside-link.md"), roots())).rejects.toThrow(/symbolic link/);
+  it("refuses symlinked files and files behind a symlinked folder, but allows a root that is itself a link", async () => {
+    await symlink(join(outside, "secret.md"), join(home, "link.md"));
+    await symlink(outside, join(home, "linked-dir"));
+    await symlink(join(home, "project", "drafts", "report.md"), join(home, "inside-link.md"));
+    // Links that lead out of the roots fail the real-path check first; either way nothing is read.
+    await expect(readChatFilePreview(join(home, "link.md"), options())).rejects.toThrow(/symbolic link|home folder or \/tmp/);
+    await expect(readChatFilePreview(join(home, "linked-dir", "secret.md"), options())).rejects.toThrow(/symbolic link|home folder or \/tmp/);
+    await symlink(tmp, join(home, "tmp-inside"));
+    await expect(readChatFilePreview(join(home, "tmp-inside", "page.html"), options())).rejects.toThrow(/symbolic link/);
+    await expect(readChatFilePreview(join(home, "inside-link.md"), options())).rejects.toThrow(/symbolic link/);
+    // Like /tmp -> /private/tmp: the root is a link, the file below it is not.
+    await symlink(tmp, join(base, "tmp-link"));
+    await expect(readChatFilePreview(join(base, "tmp-link", "page.html"), { roots: [join(base, "tmp-link")], home })).resolves.toMatchObject({ kind: "html" });
   });
 
-  it("refuses directories, missing files and files over the size limit", async () => {
-    await mkdir(join(workspace, "folder.md"));
-    await expect(readChatFilePreview(join(workspace, "folder.md"), roots())).rejects.toThrow(/regular file/);
-    await expect(readChatFilePreview(join(workspace, "missing.md"), roots())).rejects.toThrow(/not found/);
-    await writeFile(join(workspace, "big.pdf"), Buffer.alloc(2048));
-    await expect(readChatFilePreview(join(workspace, "big.pdf"), roots(), 1024)).rejects.toThrow(/larger than/);
-    await expect(readChatFilePreview(join(workspace, "big.pdf"), roots(), 2048)).resolves.toMatchObject({ kind: "pdf", size: 2048 });
+  it("refuses directories, the root itself, missing files and readable files over the size limit", async () => {
+    await mkdir(join(home, "folder.md"));
+    await expect(readChatFilePreview(join(home, "folder.md"), options())).rejects.toThrow(/regular file/);
+    await expect(readChatFilePreview(home, options())).rejects.toThrow(/regular file|home folder or \/tmp/);
+    await expect(readChatFilePreview(join(home, "missing.md"), options())).rejects.toThrow(/not found/);
+    await writeFile(join(home, "big.pdf"), Buffer.alloc(2048));
+    await expect(readChatFilePreview(join(home, "big.pdf"), options({ limit: 1024 }))).rejects.toThrow(/larger than/);
+    await expect(readChatFilePreview(join(home, "big.pdf"), options({ limit: 2048 }))).resolves.toMatchObject({ kind: "pdf", size: 2048 });
+  });
+
+  it.skipIf(process.platform === "win32")("refuses a FIFO at once instead of waiting for a writer", async () => {
+    const fifo = join(home, "pipe.md");
+    execFileSync("mkfifo", [fifo]);
+    const result = readChatFilePreview(fifo, options()).then(() => "read", (error: Error) => error.message);
+    const timeout = new Promise((resolve) => setTimeout(() => resolve("still waiting"), 500));
+    expect(await Promise.race([result, timeout])).toMatch(/regular file/);
+  });
+
+  it("names excluded files without opening them", async () => {
+    const files = [
+      join(home, ".ssh", "config"),
+      join(home, ".AWS", "credentials.md"),
+      join(home, "Library", "Keychains", "notes.md"),
+      join(home, "project", ".env"),
+      join(home, "project", ".env.local"),
+      join(home, "project", "Secrets", "plan.md"),
+      join(tmp, "server.KEY"),
+      join(tmp, "id_ed25519.pub"),
+    ];
+    for (const file of files) {
+      await mkdir(join(file, ".."), { recursive: true });
+      await writeFile(file, "do not read");
+      const preview = await readChatFilePreview(file, options());
+      expect(preview.kind, file).toBe("excluded");
+      expect(preview.text, file).toBeUndefined();
+      expect(preview.base64, file).toBeUndefined();
+      expect(preview.size, file).toBeUndefined();
+    }
+  });
+
+  it.runIf(process.platform === "darwin")("treats /tmp and /private/tmp, and names in another case, as the same place", async () => {
+    const dir = await mkdtemp("/tmp/bots-file-preview-");
+    try {
+      await writeFile(join(dir, "Report.md"), "# Same");
+      const roots = { roots: ["/tmp"], home: "/nonexistent-home" };
+      const real = await realpath(dir);
+      expect(real.startsWith("/private/tmp/")).toBe(true);
+      for (const path of [join(dir, "Report.md"), join(real, "Report.md"), join(dir, "REPORT.MD"), join(real.toUpperCase().replace("/PRIVATE/TMP", "/private/tmp"), "report.md")]) {
+        await expect(readChatFilePreview(path, roots), path).resolves.toMatchObject({ kind: "markdown", text: "# Same" });
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("names the preview kinds by extension", () => {
@@ -79,30 +133,71 @@ describe("readChatFilePreview", () => {
   });
 });
 
-describe("bots.chat.file-preview", () => {
-  function handler(agent: { cwd: string; workspaceId: string } | null, directory: string | null) {
-    const host = fakeHost([makeBot({ id: "bot-1", name: "Inbox" })]);
-    vi.spyOn(host, "botIdOf").mockImplementation(async (id) => (id.startsWith("chat") ? "bot-1" : null));
-    host.attach({
-      agents: { ref: () => ({ refresh: async () => (agent ? { agent } : null) }) },
-      workspaces: { ref: () => ({ refresh: async () => (directory ? { workspaceDirectory: directory } : null) }) },
-    } as never);
-    const daemon = { rename: vi.fn(), clearAttention: vi.fn(), deleteAgent: vi.fn(), configureAgent: vi.fn() };
-    const handlers = new Map<string, (input: never) => Promise<unknown>>();
-    new ChatControls(host, daemon as never, null).register({ handle: ((contract: { name: string }, fn: (input: never) => Promise<unknown>) => handlers.set(contract.name, fn)) as never });
-    return handlers.get("bots.chat.file-preview")!;
-  }
-
-  it("reads under the folders the daemon reports for the chat's agent and refuses other agents", async () => {
-    const read = handler({ cwd, workspaceId: "ws-1" }, workspace);
-    await expect(read({ agentId: "chat-1", path: join(workspace, "drafts", "report.md") } as never)).resolves.toMatchObject({ kind: "markdown" });
-    await expect(read({ agentId: "chat-1", path: join(cwd, "page.html") } as never)).resolves.toMatchObject({ kind: "html" });
-    await expect(read({ agentId: "chat-1", path: join(outside, "secret.md") } as never)).rejects.toThrow(/outside/);
-    await expect(read({ agentId: "other", path: join(workspace, "drafts", "report.md") } as never)).rejects.toThrow(/bot chats/);
+describe("PREVIEW_EXCLUSIONS", () => {
+  const h = "/Users/alice";
+  it("excludes the listed home folders and everything below them, in any case", () => {
+    for (const dir of PREVIEW_EXCLUSIONS.homeDirectories) {
+      expect(isExcludedPreviewPath(`${h}/${dir}/a.md`, h), dir).toBe(true);
+      expect(isExcludedPreviewPath(`${h}/${dir.toUpperCase()}/deep/a.md`, h), dir).toBe(true);
+    }
+    expect(isExcludedPreviewPath(`${h}/project/.ssh-notes.md`, h)).toBe(false);
+    expect(isExcludedPreviewPath(`${h}/project/.config/a.md`, h)).toBe(false);
+    expect(isExcludedPreviewPath(`${h}/Library/Preferences/a.md`, h)).toBe(false);
+    expect(isExcludedPreviewPath("/tmp/.ssh/a.md", h)).toBe(false);
   });
 
-  it("refuses when the daemon doesn't know the chat", async () => {
-    const read = handler(null, workspace);
-    await expect(read({ agentId: "chat-1", path: join(workspace, "drafts", "report.md") } as never)).rejects.toThrow(/not available/);
+  it("excludes any path with a segment named secrets", () => {
+    expect(isExcludedPreviewPath("/tmp/secrets/a.md", h)).toBe(true);
+    expect(isExcludedPreviewPath(`${h}/a/SECRETS/b/c.md`, h)).toBe(true);
+    expect(isExcludedPreviewPath(`${h}/a/secrets.md`, h)).toBe(false);
+  });
+
+  it("excludes key, credential and env file names, in any case", () => {
+    const excluded = [
+      ".env", ".env.production", "cert.pem", "server.key", "id.p12", "id.pfx", "ca.crt", "id_rsa", "id_rsa.pub", "id_ed25519",
+      "id_ecdsa_sk", "credentials", ".credentials.json", "gcp.credentials.json", "keys.txt", "api_keys.txt", ".netrc", ".npmrc", ".pypirc",
+      "SERVER.KEY", ".ENV", "Credentials",
+    ];
+    for (const name of excluded) expect(isExcludedPreviewPath(`/tmp/x/${name}`, h), name).toBe(true);
+    const allowed = ["report.md", "env.md", ".envrc", "keys.md", "credentials.md", "my_keys.txt", "pem.md", "keynote.html", "notes.key.md"];
+    for (const name of allowed) expect(isExcludedPreviewPath(`/tmp/x/${name}`, h), name).toBe(false);
+  });
+});
+
+describe("bots.chat.file-preview", () => {
+  /** The real BotsHost ownership rules: an unlabeled chat belongs to the bot whose dedicated workspace it runs in. */
+  function setup() {
+    const ws = join(home, "project");
+    const bot = makeBot({ id: "bot-1", name: "Inbox", cwd: ws });
+    const host = fakeHost([bot]);
+    const agent = { id: "chat-1", labels: {} as Record<string, string>, cwd: ws, workspaceId: "ws-1" };
+    const workspace = { id: "ws-1", workspaceDirectory: ws, title: bot.name, background: true };
+    host.attach({
+      agents: { ref: (id: string) => ({ refresh: async () => (id === agent.id ? { agent } : null) }) },
+      workspaces: { ref: () => ({ refresh: async () => workspace }) },
+    } as never);
+    const daemon = { rename: async () => {}, clearAttention: async () => {}, deleteAgent: async () => {}, configureAgent: async () => {} };
+    const chats = new ChatControls(host, daemon as never, null);
+    chats.previewRoots = () => ({ roots: [home, tmp], home });
+    const handlers = new Map<string, (input: never) => Promise<unknown>>();
+    chats.register({ handle: ((contract: { name: string }, fn: (input: never) => Promise<unknown>) => handlers.set(contract.name, fn)) as never });
+    const read = (path: string, agentId = agent.id) => handlers.get("bots.chat.file-preview")!({ agentId, path } as never);
+    return { bot, host, read, ws };
+  }
+
+  it("reads for a bot chat and stops as soon as the chat no longer belongs to the bot", async () => {
+    const { bot, host, read, ws } = setup();
+    await expect(read(join(ws, "drafts", "report.md"))).resolves.toMatchObject({ kind: "markdown", workspacePath: "drafts/report.md" });
+    // Warm the cache other chat actions use, then move the bot off the workspace.
+    expect(await host.botIdOf("chat-1")).toBe("bot-1");
+    bot.cwd = join(ws, "elsewhere");
+    expect(await host.botIdOf("chat-1")).toBe("bot-1");
+    await expect(read(join(ws, "drafts", "report.md"))).rejects.toThrow(/bot chats/);
+  });
+
+  it("refuses chats the daemon doesn't know and files outside the roots", async () => {
+    const { read, ws } = setup();
+    await expect(read(join(ws, "drafts", "report.md"), "chat-unknown")).rejects.toThrow(/not available/);
+    await expect(read(join(outside, "secret.md"))).rejects.toThrow(/home folder or \/tmp/);
   });
 });

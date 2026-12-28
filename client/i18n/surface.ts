@@ -20,6 +20,8 @@ export const surfaceStrings = defineStrings({
         loading: "Loading {{name}}",
         noPreview: "No preview for this file type.",
         cannotPreview: "Couldn't preview this file: {{error}}",
+        retry: "Retry",
+        excluded: "This file isn't previewed here because it may hold keys or credentials.",
       },
       surface: {
         loadingBots: "Loading bots",
@@ -294,6 +296,8 @@ export const surfaceStrings = defineStrings({
         loading: "正在加载 {{name}}",
         noPreview: "这种类型的文件无法预览。",
         cannotPreview: "无法预览此文件：{{error}}",
+        retry: "重试",
+        excluded: "此文件可能含有密钥或凭据，不在这里预览。",
       },
       surface: {
         loadingBots: "正在加载机器人",
@@ -567,6 +571,8 @@ export const surfaceStrings = defineStrings({
         loading: "{{name}} 불러오는 중",
         noPreview: "이 파일 형식은 미리 볼 수 없어요.",
         cannotPreview: "이 파일을 미리 볼 수 없어요: {{error}}",
+        retry: "다시 시도",
+        excluded: "키나 자격 증명이 들어 있을 수 있는 파일이라 여기서 미리 보지 않아요.",
       },
       surface: {
         loadingBots: "봇 불러오는 중",
@@ -841,6 +847,8 @@ export const surfaceStrings = defineStrings({
         loading: "Cargando {{name}}",
         noPreview: "No hay vista previa para este tipo de archivo.",
         cannotPreview: "No se pudo previsualizar este archivo: {{error}}",
+        retry: "Reintentar",
+        excluded: "Este archivo no se previsualiza aquí porque puede contener claves o credenciales.",
       },
       surface: {
         loadingBots: "Cargando bots",

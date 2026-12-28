@@ -1,22 +1,75 @@
-import { constants } from "node:fs";
-import { lstat, open, realpath } from "node:fs/promises";
+import { constants, realpath as realpathCallback } from "node:fs";
+import { lstat, open, stat } from "node:fs/promises";
+import { promisify } from "node:util";
+import { homedir } from "node:os";
 import { basename, extname, isAbsolute, relative, resolve, sep } from "node:path";
 import { CHAT_FILE_PREVIEW_MAX_BYTES } from "../shared/rpc";
 
-export type ChatFilePreviewKind = "markdown" | "html" | "pdf" | "other";
+export type ChatFilePreviewKind = "markdown" | "html" | "pdf" | "other" | "excluded";
 
 export type ChatFilePreview = {
   path: string;
   name: string;
-  size: number;
+  size?: number;
   kind: ChatFilePreviewKind;
   text?: string;
   base64?: string;
   workspacePath: string;
 };
 
-/** The folders a chat's file links may be read from, as the daemon reports them for the chat's agent. */
-export type ChatFileRoots = { workspaceDirectory: string | null; cwd: string | null };
+/**
+ * What the preview never reads, even under an allowed root. Matched against the file's real path and the
+ * path as linked, case-insensitively.
+ */
+export const PREVIEW_EXCLUSIONS = {
+  /** Folders under the home directory, with everything inside them. */
+  homeDirectories: [".ssh", ".aws", ".gnupg", ".kube", ".config", ".docker", "Library/Keychains"],
+  /** Any path segment with one of these names. */
+  segments: ["secrets"],
+  /** File names; `*` matches any run of characters. */
+  fileNames: [
+    ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.crt", "id_rsa*", "id_ed25519*", "id_ecdsa*",
+    "credentials", ".credentials.json", "*.credentials.json", "keys.txt", "api_keys.txt", ".netrc", ".npmrc", ".pypirc",
+  ],
+} as const;
+
+const EXCLUDED_NAME = new RegExp(
+  `^(?:${PREVIEW_EXCLUSIONS.fileNames.map((name) => name.split("*").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")).join("|")})$`,
+  "i",
+);
+
+function segments(path: string): string[] {
+  return path.split(/[\\/]+/).filter(Boolean);
+}
+
+/** True when `path` (absolute) falls under one of `PREVIEW_EXCLUSIONS`, with `home` the home directory. */
+export function isExcludedPreviewPath(path: string, home: string): boolean {
+  const parts = segments(path);
+  const name = parts[parts.length - 1] ?? "";
+  if (EXCLUDED_NAME.test(name)) return true;
+  if (parts.some((part) => PREVIEW_EXCLUSIONS.segments.some((segment) => segment.toLowerCase() === part.toLowerCase()))) return true;
+  const homeParts = segments(home).map((part) => part.toLowerCase());
+  const lower = parts.map((part) => part.toLowerCase());
+  if (homeParts.length === 0 || !homeParts.every((part, index) => lower[index] === part)) return false;
+  const below = lower.slice(homeParts.length);
+  return PREVIEW_EXCLUSIONS.homeDirectories.some((directory) => {
+    const dir = segments(directory.toLowerCase());
+    return dir.every((part, index) => below[index] === part);
+  });
+}
+
+/** The roots a chat's file links may be read from: the home directory and /tmp (with its real path). */
+export function defaultPreviewRoots(): { roots: string[]; home: string } {
+  return { roots: [homedir(), "/tmp"], home: homedir() };
+}
+
+export type ChatFilePreviewOptions = {
+  roots: readonly string[];
+  home: string;
+  /** The chat's workspace folder, for the path Paseo's file panel takes; never widens what can be read. */
+  workspaceDirectory?: string | null;
+  limit?: number;
+};
 
 const KINDS: Record<string, ChatFilePreviewKind> = {
   ".md": "markdown",
@@ -31,61 +84,96 @@ export function chatFilePreviewKind(path: string): ChatFilePreviewKind {
   return KINDS[extname(path).toLowerCase()] ?? "other";
 }
 
-function inside(root: string, target: string): boolean {
-  const rel = relative(root, target);
-  return rel !== "" && rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+/** macOS and Windows file systems ignore case by default; compare names there without it. */
+const FOLD = process.platform === "darwin" || process.platform === "win32";
+const fold = (path: string) => (FOLD ? path.toLowerCase() : path);
+
+/** `path` is `root` or below it. */
+function within(root: string, path: string): boolean {
+  const rel = relative(fold(root), fold(path));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
 function errorCode(error: unknown): string | undefined {
   return (error as NodeJS.ErrnoException | null)?.code;
 }
 
-/**
- * Reads a file a chat linked to. The path must be absolute, without `..`, and name a regular file under the
- * workspace folder or working directory; no part of it below that folder may be a symlink. Markdown, HTML
- * and PDF files over `limit` are refused; other files are only described, never read.
- */
-export async function readChatFilePreview(path: string, roots: ChatFileRoots, limit = CHAT_FILE_PREVIEW_MAX_BYTES): Promise<ChatFilePreview> {
-  if (!isAbsolute(path) || path.includes("\0")) throw new Error("Only absolute file paths can be previewed.");
-  if (path.split(/[\\/]/).includes("..")) throw new Error("The file is outside this chat's folders.");
-  const target = resolve(path);
-  const candidates = [roots.workspaceDirectory, roots.cwd]
-    .filter((root): root is string => typeof root === "string" && isAbsolute(root))
-    .map((root) => resolve(root));
-  const root = candidates.find((candidate) => inside(candidate, target));
-  if (!root) throw new Error("The file is outside this chat's folders.");
+const notFound = (path: string) => new Error(`File not found: ${path}`);
+const outside = () => new Error("Only files in your home folder or /tmp can be previewed.");
+const linked = () => new Error("Files behind a symbolic link are not previewed.");
+const notRegular = () => new Error("Only regular files can be previewed.");
 
-  let current = root;
-  for (const part of relative(root, target).split(sep)) {
-    current = resolve(current, part);
+/** The OS realpath, which also gives each name its case on disk (`/TMP/A.md` → `/private/tmp/a.md`). */
+const nativeRealpath = promisify(realpathCallback.native);
+
+async function realOrNull(path: string): Promise<string | null> {
+  return nativeRealpath(path).catch(() => null);
+}
+
+/**
+ * Reads a file a chat linked to. The path must be absolute, without `..`, and name a regular file whose real
+ * path is under one of `roots` (compared by real path, so `/tmp` and `/private/tmp` are the same place). No
+ * symbolic link is followed below a root. Excluded files are named but never opened. Markdown, HTML and PDF
+ * files over `limit` are refused; other files are only described, never read.
+ */
+export async function readChatFilePreview(path: string, options: ChatFilePreviewOptions): Promise<ChatFilePreview> {
+  const limit = options.limit ?? CHAT_FILE_PREVIEW_MAX_BYTES;
+  if (!isAbsolute(path) || path.includes("\0")) throw new Error("Only absolute file paths can be previewed.");
+  if (segments(path).includes("..")) throw outside();
+  const target = resolve(path);
+  const roots = options.roots.filter((root) => isAbsolute(root)).map((root) => resolve(root));
+
+  const realTarget = await realOrNull(target);
+  if (!realTarget) throw notFound(path);
+  const realRoots = (await Promise.all(roots.map(realOrNull))).filter((root): root is string => root !== null);
+  if (!realRoots.some((root) => root !== realTarget && within(root, realTarget))) throw outside();
+
+  // Symbolic links are allowed only at a root or above it (such as /tmp itself), never below.
+  const parts = segments(target);
+  let current = target.startsWith("/") ? "/" : "";
+  for (const [index, part] of parts.entries()) {
+    current = index === 0 && !target.startsWith("/") ? `${part}${sep}` : resolve(current, part);
     const info = await lstat(current).catch((error: unknown) => {
-      if (errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR") throw new Error(`File not found: ${path}`);
+      if (errorCode(error) === "ENOENT" || errorCode(error) === "ENOTDIR") throw notFound(path);
       throw error;
     });
-    if (info.isSymbolicLink()) throw new Error("Files behind a symbolic link are not previewed.");
+    const last = index === parts.length - 1;
+    if (info.isSymbolicLink() && (last || !roots.some((root) => within(current, root)))) throw linked();
+    if (last && info.isDirectory()) throw notRegular();
+    if (last && !info.isFile()) throw notRegular();
+  }
+
+  const realHome = (await realOrNull(options.home)) ?? options.home;
+
+  const realWorkspace = options.workspaceDirectory && isAbsolute(options.workspaceDirectory) ? await realOrNull(options.workspaceDirectory) : null;
+  const base = {
+    path: target,
+    name: basename(target),
+    kind: chatFilePreviewKind(target),
+    workspacePath: realWorkspace && realWorkspace !== realTarget && within(realWorkspace, realTarget)
+      ? relative(realWorkspace, realTarget).split(sep).join("/")
+      : target,
+  };
+  if (isExcludedPreviewPath(realTarget, realHome) || isExcludedPreviewPath(target, options.home)) {
+    return { ...base, kind: "excluded" };
   }
 
   let file;
   try {
-    file = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW);
+    // Non-blocking, so a FIFO swapped in after the checks above can't hold the open.
+    file = await open(target, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   } catch (error) {
-    if (errorCode(error) === "ELOOP") throw new Error("Files behind a symbolic link are not previewed.");
-    if (errorCode(error) === "ENOENT") throw new Error(`File not found: ${path}`);
+    if (errorCode(error) === "ELOOP") throw linked();
+    if (errorCode(error) === "ENOENT") throw notFound(path);
     throw error;
   }
   try {
     const info = await file.stat();
-    if (!info.isFile()) throw new Error("Only regular files can be previewed.");
-    // A folder on the way could have been swapped for a link after the checks above.
-    if (!inside(await realpath(root), await realpath(target))) throw new Error("The file is outside this chat's folders.");
-    const workspaceRoot = roots.workspaceDirectory && isAbsolute(roots.workspaceDirectory) ? resolve(roots.workspaceDirectory) : null;
-    const preview: ChatFilePreview = {
-      path: target,
-      name: basename(target),
-      size: info.size,
-      kind: chatFilePreviewKind(target),
-      workspacePath: workspaceRoot && inside(workspaceRoot, target) ? relative(workspaceRoot, target).split(sep).join("/") : target,
-    };
+    if (!info.isFile()) throw notRegular();
+    // The open file must be the one whose real path was checked.
+    const checked = await stat(realTarget).catch(() => null);
+    if (!checked || checked.dev !== info.dev || checked.ino !== info.ino) throw new Error("The file changed while it was being checked.");
+    const preview: ChatFilePreview = { ...base, size: info.size };
     if (preview.kind === "other") return preview;
     if (info.size > limit) throw new Error(`The file is larger than ${Math.round(limit / (1024 * 1024))} MB.`);
     // The file may grow after stat. Read at most limit + 1 bytes even then.

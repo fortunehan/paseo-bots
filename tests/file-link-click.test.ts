@@ -304,9 +304,10 @@ function chatLink(containerTestId: string | null, href: string) {
   return element({ "data-bclabel": "" }, link);
 }
 
-function nativeSetup(options: { canPreview?: boolean; touchFirst?: boolean; selection?: boolean } = {}) {
+function nativeSetup(options: { canPreview?: boolean; touchFirst?: boolean; selection?: boolean; pane?: { contains(node: unknown): boolean } | null } = {}) {
   const onPreview = vi.fn();
   const handler = createNativeChatLinkHandler({
+    getPane: () => (options.pane === undefined ? { contains: () => true } : options.pane),
     canPreview: () => options.canPreview ?? true,
     onPreview,
     touchFirst: () => options.touchFirst ?? false,
@@ -332,7 +333,7 @@ describe("createNativeChatLinkHandler", () => {
       expect(event.preventDefault, href).toHaveBeenCalledTimes(1);
       expect(event.stopPropagation, href).toHaveBeenCalledTimes(1);
       expect(event.stopImmediatePropagation, href).toHaveBeenCalledTimes(1);
-      expect(onPreview).toHaveBeenLastCalledWith(path);
+      expect(onPreview).toHaveBeenLastCalledWith({ path });
     }
   });
 
@@ -395,5 +396,61 @@ describe("createNativeChatLinkHandler", () => {
     custom.handlers.onClick(click.event);
     expect(custom.open).toHaveBeenLastCalledWith({ panelId: "paseo/file", params: { path: "src/a.ts" } });
     expect(native.onPreview).not.toHaveBeenCalled();
+  });
+});
+
+describe("native chat file links with line suffixes", () => {
+  it("splits :12, #L12 and #L4-L8 off the path as better-paseo's fileLocation does", () => {
+    const { onPreview, click } = nativeSetup();
+    for (const [href, link] of [
+      ["file:/ws/report.md:12", { path: "/ws/report.md", lineStart: 12 }],
+      ["file:/ws/report.md:12:5", { path: "/ws/report.md", lineStart: 12 }],
+      ["file:/ws/report.md#L12", { path: "/ws/report.md", lineStart: 12 }],
+      ["file:/ws/page.html#L4-L8", { path: "/ws/page.html", lineStart: 4, lineEnd: 8 }],
+      ["file:/ws/page.html#L4C2-L8C1", { path: "/ws/page.html", lineStart: 4, lineEnd: 8 }],
+      ["file:/ws/main.ts:3-9", { path: "/ws/main.ts", lineStart: 3, lineEnd: 9 }],
+    ] as const) {
+      click(chatLink(NATIVE_CHAT_TEST_ID, href));
+      expect(onPreview, href).toHaveBeenLastCalledWith(link);
+    }
+  });
+
+  it("keeps colons and # that are part of the file name, and drops invalid lines", () => {
+    const { onPreview, click } = nativeSetup();
+    for (const [href, link] of [
+      ["file:/ws/a:b.md", { path: "/ws/a:b.md" }],
+      ["file:/ws/中文 报告#100%.md", { path: "/ws/中文 报告#100%.md" }],
+      ["file:/ws/notes#intro.md", { path: "/ws/notes#intro.md" }],
+      ["file:/ws/log:12.md", { path: "/ws/log:12.md" }],
+      ["file:/ws/report.md:0", { path: "/ws/report.md" }],
+      ["file:/ws/report.md#L9-L3", { path: "/ws/report.md" }],
+    ] as const) {
+      click(chatLink(NATIVE_CHAT_TEST_ID, href));
+      expect(onPreview, href).toHaveBeenLastCalledWith(link);
+    }
+  });
+});
+
+describe("native chat links with two Bots surfaces", () => {
+  it("lets only the surface whose pane holds the link preview it", () => {
+    const linkA = chatLink(NATIVE_CHAT_TEST_ID, "file:/ws/A.md");
+    const linkB = chatLink(NATIVE_CHAT_TEST_ID, "file:/ws/B.md");
+    const paneOf = (...links: NativeLinkNode[]) => ({ contains: (node: unknown) => links.includes(node as NativeLinkNode) });
+    const a = nativeSetup({ pane: paneOf(linkA) });
+    const b = nativeSetup({ pane: paneOf(linkB) });
+    // Both listeners see every click on the document, A's first.
+    for (const target of [linkB, linkA]) {
+      const event = a.click(target);
+      if (!vi.mocked(event.preventDefault).mock.calls.length) b.click(target);
+    }
+    expect(a.onPreview.mock.calls).toEqual([[{ path: "/ws/A.md" }]]);
+    expect(b.onPreview.mock.calls).toEqual([[{ path: "/ws/B.md" }]]);
+  });
+
+  it("previews nothing while the surface has no pane", () => {
+    const { onPreview, click } = nativeSetup({ pane: null });
+    const event = click(chatLink(NATIVE_CHAT_TEST_ID, "file:/ws/A.md"));
+    expect(event.preventDefault).not.toHaveBeenCalled();
+    expect(onPreview).not.toHaveBeenCalled();
   });
 });

@@ -61,6 +61,7 @@ import { composerDraftKey, type ClientSlashCommandKind } from "./chat/composer/l
 import { beginDraftCreation, startChatForAttachment } from "./chat/composer/draft-creation";
 import { createCustomChatLinkHandlers, createNativeChatLinkHandler, type ActiveChatFileContext, type FileLinkEvent, type NativeLinkEvent } from "./file-link-click";
 import type { FilePreviewTarget } from "./FilePreviewPane";
+import type { ParsedFileLink } from "../shared/file-link";
 
 type Colors = PluginTheme["colors"];
 
@@ -209,7 +210,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   const paneRef = useRef<View>(null);
   const activeChatFileRef = useRef<ActiveChatFileContext | null>(null);
   /** Previews a file linked from the native chat on screen; null when that chat can't preview here. */
-  const nativeFilePreviewRef = useRef<((path: string) => void) | null>(null);
+  const nativeFilePreviewRef = useRef<((link: ParsedFileLink) => void) | null>(null);
   const fileActionRef = useRef({ openWorkspace: navigation?.openWorkspace, toast, cannotOpen: t("surface.cannotOpenFile") });
   fileActionRef.current = { openWorkspace: navigation?.openWorkspace, toast, cannotOpen: t("surface.cannotOpenFile") };
 
@@ -226,8 +227,9 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
       }),
     });
     const onNativeClick = createNativeChatLinkHandler({
+      getPane: () => paneRef.current,
       canPreview: () => nativeFilePreviewRef.current !== null,
-      onPreview: (path) => nativeFilePreviewRef.current?.(path),
+      onPreview: (link) => nativeFilePreviewRef.current?.(link),
       touchFirst: () => hasTouchScreen() && !hoverCapable(),
       hasSelection: () => {
         const selection = (globalThis as { getSelection?(): { isCollapsed: boolean; toString(): string } | null }).getSelection?.();
@@ -1348,7 +1350,7 @@ interface SelectedChatProps {
   /** Paseo's navigation to an agent's own chat view; unset where the app can't navigate. */
   openAgent?: PluginHostNavigationActions["openAgent"];
   fileContextRef: MutableRefObject<ActiveChatFileContext | null>;
-  nativeFilePreviewRef: MutableRefObject<((path: string) => void) | null>;
+  nativeFilePreviewRef: MutableRefObject<((link: ParsedFileLink) => void) | null>;
   openWorkspace?: PluginHostNavigationActions["openWorkspace"];
   reusedWorkspace: MutableRefObject<{ botId: string; workspaceId: string } | null>;
 }
@@ -1404,7 +1406,8 @@ function SelectedChat({ visible, active, streamMounted, colors, theme, bot, libr
       setFilePreview(null);
       return;
     }
-    const preview = (path: string) => setFilePreview({ agentId: chatId, path });
+    // Every click reads the file again, so an edited, deleted or restored file shows as it is now.
+    const preview = (link: ParsedFileLink) => setFilePreview((current) => ({ ...link, agentId: chatId, request: (current?.request ?? 0) + 1 }));
     nativeFilePreviewRef.current = preview;
     return () => { if (nativeFilePreviewRef.current === preview) nativeFilePreviewRef.current = null; };
   }, [nativeFilePreviewRef, canPreviewFiles, chatId]);
@@ -1415,9 +1418,12 @@ function SelectedChat({ visible, active, streamMounted, colors, theme, bot, libr
   const openFileInWorkspace = useMemo(() => {
     const layoutOf = getPluginClient()?.workspaceLayout;
     if (!workspaceId || !layoutOf) return undefined;
-    return (path: string) => {
+    return ({ path, lineStart, lineEnd }: ParsedFileLink) => {
       try {
-        layoutOf(workspaceId).open({ panelId: "paseo/file", params: { path } }, { placement: { type: "beside" } });
+        layoutOf(workspaceId).open(
+          { panelId: "paseo/file", params: { path, ...(lineStart ? { lineStart } : {}), ...(lineEnd ? { lineEnd } : {}) } },
+          { placement: { type: "beside" } },
+        );
         openWorkspace?.({ workspaceId, serverId: host.key });
       } catch (error) {
         toast.error(errorText(error));

@@ -29,6 +29,7 @@ import { useStrings } from "./i18n";
 import { surfaceStrings } from "./i18n/surface";
 import { CUSTOM_CHAT_TEST_ID, NATIVE_CHAT_TEST_ID } from "./file-link-click";
 import { FilePreviewPane, filePreviewPlacement, type FilePreviewTarget } from "./FilePreviewPane";
+import type { ParsedFileLink } from "../shared/file-link";
 
 type Colors = PluginTheme["colors"];
 
@@ -93,7 +94,7 @@ export interface ChatPaneProps {
   /** Exits the temporary embedded Paseo view opened for mobile attachments. */
   onExitTemporaryNative?(): void;
   /** A file linked from the native chat, previewed beside it (or under it on narrow screens). */
-  filePreview?: { target: FilePreviewTarget; onClose(): void; onOpenInWorkspace?(path: string): void } | null;
+  filePreview?: { target: FilePreviewTarget; onClose(): void; onOpenInWorkspace?(link: ParsedFileLink): void } | null;
   onClientCommand?(kind: ClientSlashCommandKind): void | Promise<void>;
   /** Shows another chat of this bot (a routine run's own chat). */
   onOpenChat(chatId: string): void;
