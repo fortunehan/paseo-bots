@@ -5,11 +5,13 @@ import { Pressable, Text, View, type LayoutRectangle } from "react-native";
 import type { toWire } from "../shared/attachments";
 import type { Bot } from "../shared/bot";
 import { displayTitle } from "../shared/chat";
+import { agentWaitingOn } from "../shared/sidebar";
 import { quoteMessage, type MessageBookmark } from "../shared/bookmarks";
 import { Avatar } from "./Avatar";
 import { Composer } from "./chat/Composer";
 import { DriftNotice, type ChatDriftNotice } from "./chat/DriftNotice";
 import { ChatStream } from "./chat/Stream";
+import { NativeSubagentsFooter } from "./chat/NativeSubagentsFooter";
 import { SubagentsTrack } from "./chat/SubagentsTrack";
 import { useAgentStepsLevel } from "./chat/stream/steps-preference";
 import { BookmarksSheet, useMessageBookmarks } from "./chat/Bookmarks";
@@ -205,6 +207,7 @@ export function ChatPane({ colors, theme, playAudio, bot, host, chat, chatId, ac
             </View>
           ) : null}
           <AgentChat testID={NATIVE_CHAT_TEST_ID} key={chatId} agentId={chatId} hostId={host.key} />
+          <NativeSubagentsFooter colors={colors} host={host} chatId={chatId} subagents={subagents.data ?? []} waitingOn={agentWaitingOn(chat.agent)} compact={layout.compact} keyboardOpen={keyboardOpen} onOpenAgentInPaseo={onOpenAgentInPaseo} />
         </>
       ) : (
       <View testID={CUSTOM_CHAT_TEST_ID} style={{ flex: 1, minHeight: 0 }}>
