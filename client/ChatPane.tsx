@@ -207,7 +207,7 @@ export function ChatPane({ colors, theme, playAudio, bot, host, chat, chatId, ac
             </View>
           ) : null}
           <AgentChat testID={NATIVE_CHAT_TEST_ID} key={chatId} agentId={chatId} hostId={host.key} />
-          <NativeSubagentsFooter colors={colors} host={host} chatId={chatId} subagents={subagents.data ?? []} waitingOn={agentWaitingOn(chat.agent)} compact={layout.compact} keyboardOpen={keyboardOpen} onOpenAgentInPaseo={onOpenAgentInPaseo} />
+          {!empty ? <NativeSubagentsFooter colors={colors} host={host} chatId={chatId} subagents={subagents.data ?? []} waitingOn={agentWaitingOn(chat.agent)} compact={layout.compact} keyboardOpen={keyboardOpen} onOpenAgentInPaseo={onOpenAgentInPaseo} /> : null}
         </>
       ) : (
       <View testID={CUSTOM_CHAT_TEST_ID} style={{ flex: 1, minHeight: 0 }}>

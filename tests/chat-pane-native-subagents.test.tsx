@@ -124,6 +124,13 @@ describe("ChatPane native subagents footer", () => {
     mocked.subagents = [child];
     const emptyChat = await render({ chat: chatState(null, []) });
     expect(tags(emptyChat, "AgentChat")).toHaveLength(1);
+    expect(tags(emptyChat, "SubagentsTrack")).toHaveLength(0);
+    expect(tags(emptyChat, "StatusWaitingRing")).toHaveLength(0);
+    await act(async () => root!.unmount());
+    const emptyWaiting = await render({ chat: chatState({ status: "idle", pendingPermissions: [], waitingOn: 1 }, []) });
+    expect(tags(emptyWaiting, "AgentChat")).toHaveLength(1);
+    expect(tags(emptyWaiting, "SubagentsTrack")).toHaveLength(0);
+    expect(tags(emptyWaiting, "StatusWaitingRing")).toHaveLength(0);
     await act(async () => root!.unmount());
     const draft = await render({ chatId: null });
     expect(tags(draft, "AgentChat")).toHaveLength(0);
@@ -134,6 +141,15 @@ describe("ChatPane native subagents footer", () => {
     mocked.subagents = [child];
     const tree = await render({ chat: chatState({ status: "idle", pendingPermissions: [], waitingOn: 1 }) });
     expect(order(tree, "AgentChat", "StatusWaitingRing", "SubagentsTrack")).toEqual(["AgentChat", "StatusWaitingRing", "SubagentsTrack"]);
+  });
+
+  it("caps the footer to half the pane and lets the track shrink so a long list cannot push the chat out", async () => {
+    mocked.subagents = [child];
+    const tree = await render();
+    const track = tags(tree, "SubagentsTrack")[0]!;
+    expect(track.props.shrinkToFit).toBe(true);
+    const footer = track.parent!;
+    expect(footer.props.style).toMatchObject({ maxHeight: "50%", flexShrink: 1 });
   });
 
   it("hides the footer while the keyboard is open", async () => {
@@ -149,6 +165,7 @@ describe("ChatPane native subagents footer", () => {
     expect(order(tree, "ChatStream", "SubagentsTrack", "Composer")).toEqual(["ChatStream", "SubagentsTrack", "Composer"]);
     expect(tags(tree, "AgentChat")).toHaveLength(0);
     expect(tags(tree, "StatusWaitingRing")).toHaveLength(0);
+    expect(tags(tree, "SubagentsTrack")[0]!.props.shrinkToFit).toBeUndefined();
   });
 
   it("leaves the temporary native bar above Paseo's chat", async () => {

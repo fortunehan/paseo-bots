@@ -154,6 +154,34 @@ describe("SubagentsTrack", () => {
     expect(mocked.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["paseo-bots", "chats"] });
   });
 
+  it("keeps its natural sizing unless asked to shrink, and then scrolls the list inside a limited parent", async () => {
+    const subagents = [makeChild("sub-1", { title: "Worker", status: "running" })];
+    const sizing = async (shrinkToFit?: boolean) => {
+      await act(async () => {
+        root = create(<SubagentsTrack colors={colors} host={host} chatId="chat-1" subagents={subagents} compact={false} shrinkToFit={shrinkToFit} />);
+      });
+      await act(async () => {
+        root!.root.findAllByType("Pressable" as never)[0]!.props.onPress();
+      });
+      const flat = (style: unknown) => Object.assign({}, ...[style].flat(3).filter(Boolean));
+      const scroll = root!.root.findAllByType("ScrollView" as never)[0]!;
+      let panel = scroll.parent!;
+      while ((panel.type as unknown) !== "View") panel = panel.parent!;
+      const result = { scroll: flat(scroll.props.style), panel: flat(panel.props.style), outer: flat(root!.root.findAllByType("View" as never)[0]!.props.style) };
+      await act(async () => root!.unmount());
+      root = undefined;
+      return result;
+    };
+    const natural = await sizing();
+    expect(natural.scroll).toEqual({ maxHeight: 280 });
+    expect(natural.panel.flexShrink).toBeUndefined();
+    expect(natural.outer.flexShrink).toBeUndefined();
+    const fitted = await sizing(true);
+    expect(fitted.scroll).toMatchObject({ maxHeight: 280, flexShrink: 1, minHeight: 0 });
+    expect(fitted.panel).toMatchObject({ flexShrink: 1, minHeight: 0, overflow: "hidden" });
+    expect(fitted.outer).toMatchObject({ flexShrink: 1, minHeight: 0 });
+  });
+
   it("collapses again when chatId changes", async () => {
     const subagents = [makeChild("sub-1", { title: "Worker", status: "running" })];
 

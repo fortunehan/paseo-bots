@@ -24,6 +24,9 @@ export interface NativeSubagentsFooterProps {
   onOpenAgentInPaseo?(agentId: string): void;
 }
 
+/** Share of the chat pane the footer may take, so an expanded list cannot push Paseo's chat out of view. */
+export const FOOTER_MAX_HEIGHT = "50%";
+
 function WaitingRow({ colors }: { colors: Colors }) {
   const t = useStrings(chatStrings);
   return (
@@ -44,9 +47,9 @@ function WaitingRow({ colors }: { colors: Colors }) {
 export function NativeSubagentsFooter({ colors, host, chatId, subagents, waitingOn, compact, keyboardOpen, onOpenAgentInPaseo }: NativeSubagentsFooterProps) {
   if (subagents.length === 0 || keyboardOpen) return null;
   return (
-    <View style={{ borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface0, paddingTop: 8, paddingBottom: homeIndicatorInset() }}>
+    <View style={{ maxHeight: FOOTER_MAX_HEIGHT, flexShrink: 1, borderTopWidth: 1, borderTopColor: colors.border, backgroundColor: colors.surface0, paddingTop: 8, paddingBottom: homeIndicatorInset() }}>
       {waitingOn > 0 ? <WaitingRow colors={colors} /> : null}
-      <SubagentsTrack colors={colors} host={host} chatId={chatId} subagents={subagents} compact={compact} onOpenAgentInPaseo={onOpenAgentInPaseo} />
+      <SubagentsTrack colors={colors} host={host} chatId={chatId} subagents={subagents} compact={compact} shrinkToFit onOpenAgentInPaseo={onOpenAgentInPaseo} />
     </View>
   );
 }

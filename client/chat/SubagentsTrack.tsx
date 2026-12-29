@@ -19,12 +19,16 @@ import { canStopSubagent, isDetachedSubagent, subagentModelLabel, summarizeSubag
 
 type Colors = PluginTheme["colors"];
 
+const SHRINKABLE = { flexShrink: 1, minHeight: 0 } as const;
+
 export interface SubagentsTrackProps {
   colors: Colors;
   host: BotHost;
   chatId: string | null;
   subagents: readonly PaseoAgent[];
   compact: boolean;
+  /** Lets the bar shrink inside a height-limited parent; the expanded list then scrolls instead of overflowing. */
+  shrinkToFit?: boolean;
   onOpenAgentInPaseo?(agentId: string): void;
 }
 
@@ -32,7 +36,7 @@ export interface SubagentsTrackProps {
  * Collapsible subagents summary bar rendered above the composer when the active
  * bot chat has delegated child agents (including background ones hidden elsewhere).
  */
-export function SubagentsTrack({ colors, host, chatId, subagents, compact, onOpenAgentInPaseo }: SubagentsTrackProps) {
+export function SubagentsTrack({ colors, host, chatId, subagents, compact, shrinkToFit = false, onOpenAgentInPaseo }: SubagentsTrackProps) {
   const t = useStrings(chatStrings);
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -82,9 +86,10 @@ export function SubagentsTrack({ colors, host, chatId, subagents, compact, onOpe
     }
   };
 
+  const shrink = shrinkToFit ? SHRINKABLE : undefined;
   return (
-    <View style={{ width: "100%", alignItems: "center", paddingHorizontal: 16, paddingBottom: 8 }}>
-      <View style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH }}>
+    <View style={[{ width: "100%", alignItems: "center", paddingHorizontal: 16, paddingBottom: 8 }, shrink]}>
+      <View style={[{ width: "100%", maxWidth: CONTENT_MAX_WIDTH }, shrink]}>
         {!expanded ? (
           <TrackPill
             colors={colors}
@@ -96,13 +101,16 @@ export function SubagentsTrack({ colors, host, chatId, subagents, compact, onOpe
           />
         ) : (
           <View
-            style={{
-              borderRadius: 12,
-              borderWidth: 1,
-              borderColor: colors.border,
-              backgroundColor: colors.surface1,
-              overflow: "hidden",
-            }}
+            style={[
+              {
+                borderRadius: 12,
+                borderWidth: 1,
+                borderColor: colors.border,
+                backgroundColor: colors.surface1,
+                overflow: "hidden",
+              },
+              shrink,
+            ]}
           >
             <TrackHeader
               colors={colors}
@@ -112,7 +120,7 @@ export function SubagentsTrack({ colors, host, chatId, subagents, compact, onOpe
               summaryText={summaryText}
               onCollapse={() => setExpanded(false)}
             />
-            <ScrollView style={{ maxHeight: compact ? 220 : 280 }} keyboardShouldPersistTaps="handled">
+            <ScrollView style={[{ maxHeight: compact ? 220 : 280 }, shrink]} keyboardShouldPersistTaps="handled">
               {subagents.map((agent, index) => (
                 <SubagentRow
                   key={agent.id}
