@@ -19,6 +19,8 @@ export interface NativeSubagentsBarProps {
   /** Subagents or background work the parent chat is waiting on (agentWaitingOn). */
   waitingOn: number;
   compact: boolean;
+  /** True while the keyboard is up: the bar then shows its one collapsed line only. */
+  keyboardOpen: boolean;
   onOpenAgentInPaseo?(agentId: string): void;
 }
 
@@ -40,14 +42,14 @@ function WaitingRow({ colors }: { colors: Colors }) {
 /**
  * Top of Paseo's embedded chat, under the header: Paseo only draws its own agent tracks in a pane
  * surface, so the subagent bar and the waiting hint live here instead. Absent without subagents;
- * it stays visible while the keyboard is open because it sits above the chat, not above the composer.
+ * it stays visible while the keyboard is open, but collapsed, so it cannot crowd the composer.
  */
-export function NativeSubagentsBar({ colors, host, chatId, subagents, waitingOn, compact, onOpenAgentInPaseo }: NativeSubagentsBarProps) {
+export function NativeSubagentsBar({ colors, host, chatId, subagents, waitingOn, compact, keyboardOpen, onOpenAgentInPaseo }: NativeSubagentsBarProps) {
   if (subagents.length === 0) return null;
   return (
     <View style={{ maxHeight: BAR_MAX_HEIGHT, flexShrink: 1, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface0, paddingTop: 8 }}>
       {waitingOn > 0 ? <WaitingRow colors={colors} /> : null}
-      <SubagentsTrack colors={colors} host={host} chatId={chatId} subagents={subagents} compact={compact} shrinkToFit onOpenAgentInPaseo={onOpenAgentInPaseo} />
+      <SubagentsTrack colors={colors} host={host} chatId={chatId} subagents={subagents} compact={compact} shrinkToFit forceCollapsed={keyboardOpen} onOpenAgentInPaseo={onOpenAgentInPaseo} />
     </View>
   );
 }

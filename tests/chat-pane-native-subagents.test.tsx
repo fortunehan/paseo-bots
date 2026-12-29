@@ -155,19 +155,24 @@ describe("ChatPane native subagents bar", () => {
     expect(bar.props.style).not.toHaveProperty("paddingBottom");
   });
 
-  it("keeps the bar and waiting row visible while the keyboard is open", async () => {
+  it("keeps the bar and waiting row visible but forces the track collapsed while the keyboard is open", async () => {
     mocked.subagents = [child];
     const tree = await render({ keyboardOpen: true, chat: chatState({ status: "idle", pendingPermissions: [], waitingOn: 1 }) });
     expect(order(tree, "StatusWaitingRing", "SubagentsTrack", "AgentChat")).toEqual(["StatusWaitingRing", "SubagentsTrack", "AgentChat"]);
+    expect(tags(tree, "SubagentsTrack")[0]!.props.forceCollapsed).toBe(true);
+    await act(async () => root!.unmount());
+    const closed = await render({ keyboardOpen: false });
+    expect(tags(closed, "SubagentsTrack")[0]!.props.forceCollapsed).toBe(false);
   });
 
   it("keeps the custom view's track above the composer and never shows the waiting row there", async () => {
     mocked.subagents = [child];
-    const tree = await render({ nativeChat: false, chat: chatState({ status: "idle", pendingPermissions: [], waitingOn: 1 }) });
+    const tree = await render({ nativeChat: false, keyboardOpen: true, chat: chatState({ status: "idle", pendingPermissions: [], waitingOn: 1 }) });
     expect(order(tree, "ChatStream", "SubagentsTrack", "Composer")).toEqual(["ChatStream", "SubagentsTrack", "Composer"]);
     expect(tags(tree, "AgentChat")).toHaveLength(0);
     expect(tags(tree, "StatusWaitingRing")).toHaveLength(0);
     expect(tags(tree, "SubagentsTrack")[0]!.props.shrinkToFit).toBeUndefined();
+    expect(tags(tree, "SubagentsTrack")[0]!.props.forceCollapsed).toBeUndefined();
   });
 
   it("puts the bar under the temporary native bar and above Paseo's chat", async () => {

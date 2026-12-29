@@ -29,6 +29,8 @@ export interface SubagentsTrackProps {
   compact: boolean;
   /** Lets the bar shrink inside a height-limited parent; the expanded list then scrolls instead of overflowing. */
   shrinkToFit?: boolean;
+  /** Shows only the collapsed pill (an expanded list is hidden and the pill does not expand) while the host is short on room, such as with the keyboard open. */
+  forceCollapsed?: boolean;
   onOpenAgentInPaseo?(agentId: string): void;
 }
 
@@ -36,7 +38,7 @@ export interface SubagentsTrackProps {
  * Collapsible subagents summary bar rendered above the composer when the active
  * bot chat has delegated child agents (including background ones hidden elsewhere).
  */
-export function SubagentsTrack({ colors, host, chatId, subagents, compact, shrinkToFit = false, onOpenAgentInPaseo }: SubagentsTrackProps) {
+export function SubagentsTrack({ colors, host, chatId, subagents, compact, shrinkToFit = false, forceCollapsed = false, onOpenAgentInPaseo }: SubagentsTrackProps) {
   const t = useStrings(chatStrings);
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -90,14 +92,14 @@ export function SubagentsTrack({ colors, host, chatId, subagents, compact, shrin
   return (
     <View style={[{ width: "100%", alignItems: "center", paddingHorizontal: 16, paddingBottom: 8 }, shrink]}>
       <View style={[{ width: "100%", maxWidth: CONTENT_MAX_WIDTH }, shrink]}>
-        {!expanded ? (
+        {!expanded || forceCollapsed ? (
           <TrackPill
             colors={colors}
             tokens={tokens}
             compact={compact}
             bucket={summary.bucket}
             summaryText={summaryText}
-            onExpand={() => setExpanded(true)}
+            onExpand={() => { if (!forceCollapsed) setExpanded(true); }}
           />
         ) : (
           <View

@@ -182,6 +182,39 @@ describe("SubagentsTrack", () => {
     expect(fitted.outer).toMatchObject({ flexShrink: 1, minHeight: 0 });
   });
 
+  it("shows only the collapsed pill while forceCollapsed, then restores the expanded list", async () => {
+    const subagents = [makeChild("sub-1", { title: "Worker", status: "running" })];
+    const view = (forceCollapsed?: boolean) => (
+      <SubagentsTrack colors={colors} host={host} chatId="chat-1" subagents={subagents} compact={false} forceCollapsed={forceCollapsed} />
+    );
+    await act(async () => {
+      root = create(view());
+    });
+    await act(async () => {
+      root!.root.findAllByType("Pressable" as never)[0]!.props.onPress();
+    });
+    expect(textContent(root!.root)).toContain("Worker");
+    expect(root!.root.findAllByType("ScrollView" as never)).toHaveLength(1);
+
+    await act(async () => {
+      root!.update(view(true));
+    });
+    expect(root!.root.findAllByType("ScrollView" as never)).toHaveLength(0);
+    expect(textContent(root!.root)).toBe("1 subagent · working");
+    expect(root!.root.findAllByType("Pressable" as never)).toHaveLength(1);
+
+    await act(async () => {
+      root!.root.findAllByType("Pressable" as never)[0]!.props.onPress();
+    });
+    expect(root!.root.findAllByType("ScrollView" as never)).toHaveLength(0);
+
+    await act(async () => {
+      root!.update(view(false));
+    });
+    expect(root!.root.findAllByType("ScrollView" as never)).toHaveLength(1);
+    expect(textContent(root!.root)).toContain("Worker");
+  });
+
   it("collapses again when chatId changes", async () => {
     const subagents = [makeChild("sub-1", { title: "Worker", status: "running" })];
 
