@@ -1,3 +1,4 @@
+import { createElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SubagentsTrack } from "../client/chat/SubagentsTrack";
@@ -180,6 +181,33 @@ describe("SubagentsTrack", () => {
     expect(fitted.scroll).toMatchObject({ maxHeight: 280, flexShrink: 1, minHeight: 0 });
     expect(fitted.panel).toMatchObject({ flexShrink: 1, minHeight: 0, overflow: "hidden" });
     expect(fitted.outer).toMatchObject({ flexShrink: 1, minHeight: 0 });
+  });
+
+  it("draws a trailing hint on the pill's line, in the header once expanded, and nothing extra without one", async () => {
+    const subagents = [makeChild("sub-1", { title: "Worker", status: "running" })];
+    const hint = createElement("hint-marker");
+    await act(async () => {
+      root = create(<SubagentsTrack colors={colors} host={host} chatId="chat-1" subagents={subagents} compact={false} trailing={hint} />);
+    });
+    const markers = () => root!.root.findAll((n) => (n.type as unknown) === "hint-marker");
+    expect(markers()).toHaveLength(1);
+    const pill = root!.root.findAllByType("Pressable" as never)[0]!;
+    expect(pill.props.accessibilityState).toEqual({ expanded: false });
+    const line = markers()[0]!.parent!.parent!;
+    expect(line.props.style).toMatchObject({ flexDirection: "row" });
+    expect(line.findAllByType("Pressable" as never)).toHaveLength(1);
+    await act(async () => {
+      pill.props.onPress();
+    });
+    expect(markers()).toHaveLength(1);
+    const header = root!.root.findAllByType("Pressable" as never)[0]!;
+    expect(header.props.accessibilityState).toEqual({ expanded: true });
+    expect(header.findAll((n) => (n.type as unknown) === "hint-marker")).toHaveLength(1);
+    await act(async () => root!.unmount());
+    await act(async () => {
+      root = create(<SubagentsTrack colors={colors} host={host} chatId="chat-1" subagents={subagents} compact={false} />);
+    });
+    expect(markers()).toHaveLength(0);
   });
 
   it("shows only the collapsed pill while forceCollapsed, then restores the expanded list", async () => {

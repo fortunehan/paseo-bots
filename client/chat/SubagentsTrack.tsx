@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { displayTitle } from "../../shared/chat";
 import { chatBucket, type ChatBucket } from "../../shared/sidebar";
@@ -31,6 +31,8 @@ export interface SubagentsTrackProps {
   shrinkToFit?: boolean;
   /** Shows only the collapsed pill (an expanded list is hidden and the pill does not expand) while the host is short on room, such as with the keyboard open. */
   forceCollapsed?: boolean;
+  /** Shown at the end of the collapsed line, and in the expanded header, so a status hint shares the bar's row. */
+  trailing?: ReactNode;
   onOpenAgentInPaseo?(agentId: string): void;
 }
 
@@ -38,7 +40,7 @@ export interface SubagentsTrackProps {
  * Collapsible subagents summary bar rendered above the composer when the active
  * bot chat has delegated child agents (including background ones hidden elsewhere).
  */
-export function SubagentsTrack({ colors, host, chatId, subagents, compact, shrinkToFit = false, forceCollapsed = false, onOpenAgentInPaseo }: SubagentsTrackProps) {
+export function SubagentsTrack({ colors, host, chatId, subagents, compact, shrinkToFit = false, forceCollapsed = false, trailing, onOpenAgentInPaseo }: SubagentsTrackProps) {
   const t = useStrings(chatStrings);
   const toast = useToast();
   const queryClient = useQueryClient();
@@ -90,17 +92,22 @@ export function SubagentsTrack({ colors, host, chatId, subagents, compact, shrin
 
   const shrink = shrinkToFit ? SHRINKABLE : undefined;
   return (
-    <View style={[{ width: "100%", alignItems: "center", paddingHorizontal: 16, paddingBottom: 8 }, shrink]}>
+    <View style={[{ width: "100%", alignItems: "center", paddingHorizontal: 16, paddingBottom: shrinkToFit ? 6 : 8 }, shrink]}>
       <View style={[{ width: "100%", maxWidth: CONTENT_MAX_WIDTH }, shrink]}>
         {!expanded || forceCollapsed ? (
-          <TrackPill
-            colors={colors}
-            tokens={tokens}
-            compact={compact}
-            bucket={summary.bucket}
-            summaryText={summaryText}
-            onExpand={() => { if (!forceCollapsed) setExpanded(true); }}
-          />
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <View style={{ flexShrink: 1, minWidth: 0 }}>
+              <TrackPill
+                colors={colors}
+                tokens={tokens}
+                compact={compact}
+                bucket={summary.bucket}
+                summaryText={summaryText}
+                onExpand={() => { if (!forceCollapsed) setExpanded(true); }}
+              />
+            </View>
+            {trailing ? <View style={{ flexShrink: 0 }}>{trailing}</View> : null}
+          </View>
         ) : (
           <View
             style={[
@@ -120,6 +127,7 @@ export function SubagentsTrack({ colors, host, chatId, subagents, compact, shrin
               compact={compact}
               bucket={summary.bucket}
               summaryText={summaryText}
+              trailing={trailing}
               onCollapse={() => setExpanded(false)}
             />
             <ScrollView style={[{ maxHeight: compact ? 220 : 280 }, shrink]} keyboardShouldPersistTaps="handled">
@@ -188,7 +196,7 @@ function TrackPill({ colors, tokens, compact, bucket, summaryText, onExpand }: {
   );
 }
 
-function TrackHeader({ colors, tokens, compact, bucket, summaryText, onCollapse }: { colors: Colors; tokens: NativeTokens; compact: boolean; bucket: ChatBucket; summaryText: string; onCollapse(): void }) {
+function TrackHeader({ colors, tokens, compact, bucket, summaryText, trailing, onCollapse }: { colors: Colors; tokens: NativeTokens; compact: boolean; bucket: ChatBucket; summaryText: string; trailing?: ReactNode; onCollapse(): void }) {
   const t = useStrings(chatStrings);
   const { hovered, hoverProps } = useHover();
   return (
@@ -213,6 +221,7 @@ function TrackHeader({ colors, tokens, compact, bucket, summaryText, onCollapse 
       <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: ui(12), fontWeight: "500", color: colors.foreground }}>
         {summaryText}
       </Text>
+      {trailing}
       <Icon name="ChevronDown" size={14} color={hovered ? colors.foreground : colors.foregroundMuted} />
     </Pressable>
   );
