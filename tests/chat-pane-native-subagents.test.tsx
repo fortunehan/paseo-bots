@@ -93,17 +93,6 @@ async function render(overrides: Partial<ChatPaneProps> = {}) {
 const tags = (node: ReactTestInstance, ...types: string[]) => node.findAll((n) => typeof n.type === "string" && types.includes(n.type));
 const order = (node: ReactTestInstance, ...types: string[]) => tags(node, ...types).map((n) => n.type as string);
 
-/** The mocked track does not draw its `trailing` slot, so render that element on its own. */
-function hintOf(track: ReactTestInstance): ReactTestInstance {
-  const trailing = track.props.trailing;
-  expect(trailing).toBeDefined();
-  let hint!: ReactTestRenderer;
-  act(() => {
-    hint = create(trailing);
-  });
-  return hint.root;
-}
-
 beforeEach(() => {
   mocked.subagents = [];
 });
@@ -149,31 +138,19 @@ describe("ChatPane native subagents bar", () => {
     expect(tags(draft, "SubagentsTrack")).toHaveLength(0);
   });
 
-  it("puts the waiting state on the track's own line instead of a separate row", async () => {
+  it("hands the waiting state to the track instead of drawing a separate row", async () => {
     mocked.subagents = [child];
     const tree = await render({ chat: chatState({ status: "idle", pendingPermissions: [], waitingOn: 1 }) });
     expect(order(tree, "StatusWaitingRing", "SubagentsTrack", "AgentChat")).toEqual(["SubagentsTrack", "AgentChat"]);
     const track = tags(tree, "SubagentsTrack")[0]!;
+    expect(track.props.waitingLabel).toBe("stream.waitingOnAgents");
     expect(track.parent!.children).toHaveLength(1);
-    const hint = hintOf(track);
-    expect(tags(hint, "StatusWaitingRing")).toHaveLength(1);
-    expect(tags(hint, "Text").map((n) => n.children)).toEqual([["stream.waitingOnAgents"]]);
-    expect(tags(hint, "View")[0]!.props.accessibilityLabel).toBe("stream.waitingOnAgents");
   });
 
-  it("keeps only the ring on a compact layout and reads the waiting text aloud", async () => {
-    mocked.subagents = [child];
-    const tree = await render({ layout: { compact: true, platform: "web" }, chat: chatState({ status: "idle", pendingPermissions: [], waitingOn: 2 }) });
-    const hint = hintOf(tags(tree, "SubagentsTrack")[0]!);
-    expect(tags(hint, "StatusWaitingRing")).toHaveLength(1);
-    expect(tags(hint, "Text")).toHaveLength(0);
-    expect(tags(hint, "View")[0]!.props).toMatchObject({ accessible: true, accessibilityLabel: "stream.waitingOnAgents" });
-  });
-
-  it("passes no waiting hint to the track when the parent is not waiting", async () => {
+  it("passes no waiting label to the track when the parent is not waiting", async () => {
     mocked.subagents = [child];
     const tree = await render({ chat: chatState({ status: "idle", pendingPermissions: [], waitingOn: 0 }) });
-    expect(tags(tree, "SubagentsTrack")[0]!.props.trailing).toBeUndefined();
+    expect(tags(tree, "SubagentsTrack")[0]!.props.waitingLabel).toBeUndefined();
   });
 
   it("caps the bar to half the pane and lets the track shrink so a long list cannot push the chat out", async () => {
@@ -187,13 +164,13 @@ describe("ChatPane native subagents bar", () => {
     expect(bar.props.style).not.toHaveProperty("paddingBottom");
   });
 
-  it("keeps the bar and its waiting hint visible but forces the track collapsed while the keyboard is open", async () => {
+  it("keeps the bar and its waiting state but forces the track collapsed while the keyboard is open", async () => {
     mocked.subagents = [child];
     const tree = await render({ keyboardOpen: true, chat: chatState({ status: "idle", pendingPermissions: [], waitingOn: 1 }) });
     expect(order(tree, "SubagentsTrack", "AgentChat")).toEqual(["SubagentsTrack", "AgentChat"]);
     const track = tags(tree, "SubagentsTrack")[0]!;
     expect(track.props.forceCollapsed).toBe(true);
-    expect(tags(hintOf(track), "StatusWaitingRing")).toHaveLength(1);
+    expect(track.props.waitingLabel).toBe("stream.waitingOnAgents");
     await act(async () => root!.unmount());
     const closed = await render({ keyboardOpen: false });
     expect(tags(closed, "SubagentsTrack")[0]!.props.forceCollapsed).toBe(false);
