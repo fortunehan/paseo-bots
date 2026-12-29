@@ -1,11 +1,11 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { Icon, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ActivityIndicator, Pressable, Text, View, type LayoutChangeEvent } from "react-native";
 import { displayTitle } from "../../shared/chat";
 import { chatBucket, type ChatBucket } from "../../shared/sidebar";
-import { ChatStatusSlot } from "../BotSidebar";
+import { ChatStatusSlot, StatusWaitingRing } from "../BotSidebar";
 import type { BotHost } from "../data";
 import { useStrings } from "../i18n";
 import { chatStrings } from "../i18n/chat";
@@ -19,12 +19,48 @@ import { canStopSubagent, isDetachedSubagent, subagentModelLabel, summarizeSubag
 
 type Colors = PluginTheme["colors"];
 
+const SHRINKABLE = { flexShrink: 1, minHeight: 0 } as const;
+
+/** Column widths (px) at which the waiting hint keeps its text, or drops to the bare ring; below that only the accessible names carry it. */
+const WAITING_TEXT_MIN_WIDTH = 440;
+const WAITING_RING_MIN_WIDTH = 168;
+/** The pill never shrinks below its status ring and chevron plus a sliver of text. */
+const PILL_MIN_WIDTH = 72;
+
+type WaitingMode = "text" | "ring" | "none";
+
+function waitingMode(width: number | null): WaitingMode {
+  if (width === null) return "ring";
+  return width >= WAITING_TEXT_MIN_WIDTH ? "text" : width >= WAITING_RING_MIN_WIDTH ? "ring" : "none";
+}
+
+/** Hidden from screen readers: the pill's and the header's accessible names already carry the waiting state. */
+function WaitingHint({ colors, tokens, label, mode }: { colors: Colors; tokens: NativeTokens; label: string; mode: WaitingMode }) {
+  if (mode === "none") return null;
+  return (
+    <View aria-hidden style={{ minHeight: 24, flexShrink: 0, flexDirection: "row", alignItems: "center", gap: 6 }}>
+      <StatusWaitingRing color={tokens.statusDotRunning} />
+      {mode === "text" ? (
+        <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: ui(12) }}>
+          {label}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
 export interface SubagentsTrackProps {
   colors: Colors;
   host: BotHost;
   chatId: string | null;
   subagents: readonly PaseoAgent[];
   compact: boolean;
+  /** Lets the bar shrink inside a height-limited parent (the expanded list then scrolls instead of overflowing) and keeps it against the parent's left edge instead of centring its column. */
+  shrinkToFit?: boolean;
+  /** Shows only the collapsed pill (an expanded list is hidden and the pill does not expand) while the host is short on room, such as with the keyboard open. */
+  forceCollapsed?: boolean;
+  /** The parent chat is waiting on its agents: a hint shares the pill's line (and the expanded header), sized to the room, and joins their accessible names. */
+  waitingLabel?: string;
   onOpenAgentInPaseo?(agentId: string): void;
 }
 
@@ -32,12 +68,13 @@ export interface SubagentsTrackProps {
  * Collapsible subagents summary bar rendered above the composer when the active
  * bot chat has delegated child agents (including background ones hidden elsewhere).
  */
-export function SubagentsTrack({ colors, host, chatId, subagents, compact, onOpenAgentInPaseo }: SubagentsTrackProps) {
+export function SubagentsTrack({ colors, host, chatId, subagents, compact, shrinkToFit = false, forceCollapsed = false, waitingLabel, onOpenAgentInPaseo }: SubagentsTrackProps) {
   const t = useStrings(chatStrings);
   const toast = useToast();
   const queryClient = useQueryClient();
   const tokens = nativeTokens(colors);
   const [expanded, setExpanded] = useState(false);
+  const [columnWidth, setColumnWidth] = useState<number | null>(null);
   const [stoppingIds, setStoppingIds] = useState<ReadonlySet<string>>(() => new Set());
   const stoppingRef = useRef(new Set<string>());
   const mounted = useRef(true);
@@ -66,6 +103,12 @@ export function SubagentsTrack({ colors, host, chatId, subagents, compact, onOpe
         ? [totalLabel, ...summary.counts.map((entry) => t(`subagents.statusCount.${entry.bucket}`, { count: entry.count }))].join(" · ")
         : totalLabel;
 
+  const hint = waitingLabel ? <WaitingHint colors={colors} tokens={tokens} label={waitingLabel} mode={waitingMode(columnWidth)} /> : null;
+  const onColumnLayout = (event: LayoutChangeEvent) => {
+    const width = Math.round(event.nativeEvent.layout.width);
+    setColumnWidth((previous) => (previous === width ? previous : width));
+  };
+
   const handleStop = async (agentId: string) => {
     if (!host.api || stoppingRef.current.has(agentId)) return;
     stoppingRef.current.add(agentId);
@@ -82,27 +125,37 @@ export function SubagentsTrack({ colors, host, chatId, subagents, compact, onOpe
     }
   };
 
+  const shrink = shrinkToFit ? SHRINKABLE : undefined;
   return (
-    <View style={{ width: "100%", alignItems: "center", paddingHorizontal: 16, paddingBottom: 8 }}>
-      <View style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH }}>
-        {!expanded ? (
-          <TrackPill
-            colors={colors}
-            tokens={tokens}
-            compact={compact}
-            bucket={summary.bucket}
-            summaryText={summaryText}
-            onExpand={() => setExpanded(true)}
-          />
+    <View style={[{ width: "100%", alignItems: shrinkToFit ? "flex-start" : "center", paddingHorizontal: 16, paddingBottom: shrinkToFit ? 6 : 8 }, shrink]}>
+      <View onLayout={onColumnLayout} style={[{ width: "100%", maxWidth: CONTENT_MAX_WIDTH }, shrink]}>
+        {!expanded || forceCollapsed ? (
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+            <View style={{ flexShrink: 1, minWidth: PILL_MIN_WIDTH }}>
+              <TrackPill
+                colors={colors}
+                tokens={tokens}
+                compact={compact}
+                bucket={summary.bucket}
+                summaryText={summaryText}
+                waitingLabel={waitingLabel}
+                onExpand={() => { if (!forceCollapsed) setExpanded(true); }}
+              />
+            </View>
+            {hint}
+          </View>
         ) : (
           <View
-            style={{
-              borderRadius: 12,
-              borderWidth: 1,
-              borderColor: colors.border,
-              backgroundColor: colors.surface1,
-              overflow: "hidden",
-            }}
+            style={[
+              {
+                borderRadius: 12,
+                borderWidth: 1,
+                borderColor: colors.border,
+                backgroundColor: colors.surface1,
+                overflow: "hidden",
+              },
+              shrink,
+            ]}
           >
             <TrackHeader
               colors={colors}
@@ -110,9 +163,11 @@ export function SubagentsTrack({ colors, host, chatId, subagents, compact, onOpe
               compact={compact}
               bucket={summary.bucket}
               summaryText={summaryText}
+              waitingLabel={waitingLabel}
+              hint={hint}
               onCollapse={() => setExpanded(false)}
             />
-            <ScrollView style={{ maxHeight: compact ? 220 : 280 }} keyboardShouldPersistTaps="handled">
+            <ScrollView style={[{ maxHeight: compact ? 220 : 280 }, shrink]} keyboardShouldPersistTaps="handled">
               {subagents.map((agent, index) => (
                 <SubagentRow
                   key={agent.id}
@@ -136,13 +191,13 @@ export function SubagentsTrack({ colors, host, chatId, subagents, compact, onOpe
   );
 }
 
-function TrackPill({ colors, tokens, compact, bucket, summaryText, onExpand }: { colors: Colors; tokens: NativeTokens; compact: boolean; bucket: ChatBucket; summaryText: string; onExpand(): void }) {
+function TrackPill({ colors, tokens, compact, bucket, summaryText, waitingLabel, onExpand }: { colors: Colors; tokens: NativeTokens; compact: boolean; bucket: ChatBucket; summaryText: string; waitingLabel?: string; onExpand(): void }) {
   const t = useStrings(chatStrings);
   const { hovered, hoverProps } = useHover();
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${summaryText} · ${t("subagents.expand")}`}
+      accessibilityLabel={[summaryText, waitingLabel, t("subagents.expand")].filter(Boolean).join(" · ")}
       accessibilityState={{ expanded: false }}
       onPress={onExpand}
       {...hoverProps}
@@ -173,18 +228,20 @@ function TrackPill({ colors, tokens, compact, bucket, summaryText, onExpand }: {
       >
         {summaryText}
       </Text>
-      <Icon name="ChevronUp" size={13} color={hovered ? colors.foreground : colors.foregroundMuted} />
+      <View style={{ flexShrink: 0 }}>
+        <Icon name="ChevronUp" size={13} color={hovered ? colors.foreground : colors.foregroundMuted} />
+      </View>
     </Pressable>
   );
 }
 
-function TrackHeader({ colors, tokens, compact, bucket, summaryText, onCollapse }: { colors: Colors; tokens: NativeTokens; compact: boolean; bucket: ChatBucket; summaryText: string; onCollapse(): void }) {
+function TrackHeader({ colors, tokens, compact, bucket, summaryText, waitingLabel, hint, onCollapse }: { colors: Colors; tokens: NativeTokens; compact: boolean; bucket: ChatBucket; summaryText: string; waitingLabel?: string; hint: ReactNode; onCollapse(): void }) {
   const t = useStrings(chatStrings);
   const { hovered, hoverProps } = useHover();
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${summaryText} · ${t("subagents.collapse")}`}
+      accessibilityLabel={[summaryText, waitingLabel, t("subagents.collapse")].filter(Boolean).join(" · ")}
       accessibilityState={{ expanded: true }}
       onPress={onCollapse}
       {...hoverProps}
@@ -203,7 +260,10 @@ function TrackHeader({ colors, tokens, compact, bucket, summaryText, onCollapse 
       <Text numberOfLines={1} style={{ flex: 1, minWidth: 0, fontSize: ui(12), fontWeight: "500", color: colors.foreground }}>
         {summaryText}
       </Text>
-      <Icon name="ChevronDown" size={14} color={hovered ? colors.foreground : colors.foregroundMuted} />
+      {hint}
+      <View style={{ flexShrink: 0 }}>
+        <Icon name="ChevronDown" size={14} color={hovered ? colors.foreground : colors.foregroundMuted} />
+      </View>
     </Pressable>
   );
 }

@@ -32,6 +32,7 @@ vi.mock("../client/BotSidebar", async () => {
   const React = await import("react");
   return {
     ChatStatusSlot: (props: object) => React.createElement("ChatStatusSlot", props),
+    StatusWaitingRing: (props: object) => React.createElement("StatusWaitingRing", props),
   };
 });
 vi.mock("../client/native", () => ({
@@ -152,6 +153,194 @@ describe("SubagentsTrack", () => {
     expect(onOpenAgentInPaseo).toHaveBeenCalledTimes(1);
     expect(mocked.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["paseo-bots", "subagents", "local", "chat-1"] });
     expect(mocked.invalidateQueries).toHaveBeenCalledWith({ queryKey: ["paseo-bots", "chats"] });
+  });
+
+  it("keeps its natural sizing unless asked to shrink, and then scrolls the list inside a limited parent", async () => {
+    const subagents = [makeChild("sub-1", { title: "Worker", status: "running" })];
+    const sizing = async (shrinkToFit?: boolean) => {
+      await act(async () => {
+        root = create(<SubagentsTrack colors={colors} host={host} chatId="chat-1" subagents={subagents} compact={false} shrinkToFit={shrinkToFit} />);
+      });
+      await act(async () => {
+        root!.root.findAllByType("Pressable" as never)[0]!.props.onPress();
+      });
+      const flat = (style: unknown) => Object.assign({}, ...[style].flat(3).filter(Boolean));
+      const scroll = root!.root.findAllByType("ScrollView" as never)[0]!;
+      let panel = scroll.parent!;
+      while ((panel.type as unknown) !== "View") panel = panel.parent!;
+      const result = { scroll: flat(scroll.props.style), panel: flat(panel.props.style), outer: flat(root!.root.findAllByType("View" as never)[0]!.props.style) };
+      await act(async () => root!.unmount());
+      root = undefined;
+      return result;
+    };
+    const natural = await sizing();
+    expect(natural.scroll).toEqual({ maxHeight: 280 });
+    expect(natural.panel.flexShrink).toBeUndefined();
+    expect(natural.outer.flexShrink).toBeUndefined();
+    const fitted = await sizing(true);
+    expect(fitted.scroll).toMatchObject({ maxHeight: 280, flexShrink: 1, minHeight: 0 });
+    expect(fitted.panel).toMatchObject({ flexShrink: 1, minHeight: 0, overflow: "hidden" });
+    expect(fitted.outer).toMatchObject({ flexShrink: 1, minHeight: 0 });
+  });
+
+  describe("placement", () => {
+    const subagents = [makeChild("sub-1", { title: "Worker", status: "running" })];
+    const flat = (style: unknown) => Object.assign({}, ...[style].flat(3).filter(Boolean));
+    const placement = async (shrinkToFit: boolean) => {
+      await act(async () => {
+        root = create(<SubagentsTrack colors={colors} host={host} chatId="chat-1" subagents={subagents} compact={false} shrinkToFit={shrinkToFit} />);
+      });
+      const outer = root!.root.find((n) => (n.type as unknown) === "View" && flat(n.props.style).paddingHorizontal === 16);
+      const column = root!.root.find((n) => typeof n.props.onLayout === "function");
+      const result = { outer: flat(outer.props.style), column: flat(column.props.style) };
+      await act(async () => root!.unmount());
+      root = undefined;
+      return result;
+    };
+
+    it("keeps the native bar's pill and expanded list against the left edge, with the column still capped and the 16px inset", async () => {
+      const native = await placement(true);
+      expect(native.outer).toMatchObject({ alignItems: "flex-start", paddingHorizontal: 16 });
+      expect(native.column).toMatchObject({ width: "100%", maxWidth: 820 });
+    });
+
+    it("leaves the custom view's centred column unchanged", async () => {
+      const custom = await placement(false);
+      expect(custom.outer).toMatchObject({ alignItems: "center", paddingHorizontal: 16, paddingBottom: 8 });
+      expect(custom.column).toMatchObject({ width: "100%", maxWidth: 820 });
+    });
+  });
+
+  describe("waiting hint", () => {
+    const subagents = [makeChild("sub-1", { title: "Worker", status: "running" })];
+    const WAITING = "Waiting on agents";
+    const hintsIn = () => root!.root.findAll((n) => (n.type as unknown) === "View" && n.props["aria-hidden"] === true);
+    const iconNames = () => root!.root.findAllByType("Icon" as never).map((n) => n.props.name);
+    const mount = async (props: { waitingLabel?: string; forceCollapsed?: boolean } = {}) => {
+      await act(async () => {
+        root = create(<SubagentsTrack colors={colors} host={host} chatId="chat-1" subagents={subagents} compact={false} {...props} />);
+      });
+    };
+    const layout = async (width: number) => {
+      const column = root!.root.find((n) => typeof n.props.onLayout === "function");
+      await act(async () => {
+        column.props.onLayout({ nativeEvent: { layout: { width, height: 40, x: 0, y: 0 } } });
+      });
+    };
+    const mode = () => {
+      const [hint] = hintsIn();
+      if (!hint) return "none";
+      return hint.findAllByType("Text" as never).length > 0 ? "text" : "ring";
+    };
+    const shape = () => ({
+      mode: mode(),
+      ring: root!.root.findAllByType("StatusWaitingRing" as never).length,
+      summary: textContent(root!.root).includes("1 subagent"),
+      chevron: iconNames().some((name) => name === "ChevronUp" || name === "ChevronDown"),
+    });
+
+    it("adds nothing when the parent is not waiting", async () => {
+      await mount();
+      await layout(900);
+      expect(shape()).toEqual({ mode: "none", ring: 0, summary: true, chevron: true });
+      expect(root!.root.findAllByType("Pressable" as never)[0]!.props.accessibilityLabel).toBe("1 subagent · working · Show subagents");
+    });
+
+    it("drops from text to the bare ring to nothing as the column narrows, always keeping the pill's summary and chevron", async () => {
+      await mount({ waitingLabel: WAITING });
+      expect(shape()).toEqual({ mode: "ring", ring: 1, summary: true, chevron: true });
+      const seen: Record<number, ReturnType<typeof shape>> = {};
+      for (const width of [900, 440, 439, 320, 168, 167, 128]) {
+        await layout(width);
+        seen[width] = shape();
+      }
+      expect(seen[900]).toEqual({ mode: "text", ring: 1, summary: true, chevron: true });
+      expect(seen[440]!.mode).toBe("text");
+      expect(seen[439]!.mode).toBe("ring");
+      expect(seen[320]!.mode).toBe("ring");
+      expect(seen[168]!.mode).toBe("ring");
+      expect(seen[167]).toEqual({ mode: "none", ring: 0, summary: true, chevron: true });
+      expect(seen[128]).toEqual({ mode: "none", ring: 0, summary: true, chevron: true });
+      await layout(900);
+      expect(mode()).toBe("text");
+      expect(hintsIn()[0]!.findAllByType("Text" as never)[0]!.props.children).toBe(WAITING);
+    });
+
+    it("keeps the pill pressable at every width and names the waiting state in the collapsed and expanded labels", async () => {
+      await mount({ waitingLabel: WAITING });
+      for (const width of [900, 320, 128]) {
+        await layout(width);
+        const pill = root!.root.findAllByType("Pressable" as never)[0]!;
+        expect(pill.props.accessibilityLabel).toBe(`1 subagent · working · ${WAITING} · Show subagents`);
+      }
+      await act(async () => {
+        root!.root.findAllByType("Pressable" as never)[0]!.props.onPress();
+      });
+      for (const width of [900, 320, 128]) {
+        await layout(width);
+        const header = root!.root.findAllByType("Pressable" as never)[0]!;
+        expect(header.props.accessibilityLabel).toBe(`1 subagent · working · ${WAITING} · Hide subagents`);
+        expect(shape().summary).toBe(true);
+        expect(iconNames()).toContain("ChevronDown");
+      }
+    });
+
+    it("sizes the expanded header's hint by the same widths", async () => {
+      await mount({ waitingLabel: WAITING });
+      await act(async () => {
+        root!.root.findAllByType("Pressable" as never)[0]!.props.onPress();
+      });
+      const header = () => root!.root.findAllByType("Pressable" as never)[0]!;
+      await layout(900);
+      expect(header().findAllByType("StatusWaitingRing" as never)).toHaveLength(1);
+      expect(header().findAll((n) => n.props["aria-hidden"] === true)[0]!.findAllByType("Text" as never)).toHaveLength(1);
+      await layout(200);
+      expect(header().findAllByType("StatusWaitingRing" as never)).toHaveLength(1);
+      expect(header().findAllByType("Text" as never).map((n) => n.props.children)).not.toContain(WAITING);
+      await layout(150);
+      expect(header().findAllByType("StatusWaitingRing" as never)).toHaveLength(0);
+    });
+
+    it("shows the hint on the collapsed line while forceCollapsed", async () => {
+      await mount({ waitingLabel: WAITING, forceCollapsed: true });
+      await layout(320);
+      expect(shape()).toEqual({ mode: "ring", ring: 1, summary: true, chevron: true });
+      await layout(140);
+      expect(shape()).toEqual({ mode: "none", ring: 0, summary: true, chevron: true });
+    });
+  });
+
+  it("shows only the collapsed pill while forceCollapsed, then restores the expanded list", async () => {
+    const subagents = [makeChild("sub-1", { title: "Worker", status: "running" })];
+    const view = (forceCollapsed?: boolean) => (
+      <SubagentsTrack colors={colors} host={host} chatId="chat-1" subagents={subagents} compact={false} forceCollapsed={forceCollapsed} />
+    );
+    await act(async () => {
+      root = create(view());
+    });
+    await act(async () => {
+      root!.root.findAllByType("Pressable" as never)[0]!.props.onPress();
+    });
+    expect(textContent(root!.root)).toContain("Worker");
+    expect(root!.root.findAllByType("ScrollView" as never)).toHaveLength(1);
+
+    await act(async () => {
+      root!.update(view(true));
+    });
+    expect(root!.root.findAllByType("ScrollView" as never)).toHaveLength(0);
+    expect(textContent(root!.root)).toBe("1 subagent · working");
+    expect(root!.root.findAllByType("Pressable" as never)).toHaveLength(1);
+
+    await act(async () => {
+      root!.root.findAllByType("Pressable" as never)[0]!.props.onPress();
+    });
+    expect(root!.root.findAllByType("ScrollView" as never)).toHaveLength(0);
+
+    await act(async () => {
+      root!.update(view(false));
+    });
+    expect(root!.root.findAllByType("ScrollView" as never)).toHaveLength(1);
+    expect(textContent(root!.root)).toContain("Worker");
   });
 
   it("collapses again when chatId changes", async () => {
