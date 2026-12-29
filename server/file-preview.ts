@@ -110,6 +110,23 @@ async function realOrNull(path: string): Promise<string | null> {
   return nativeRealpath(path).catch(() => null);
 }
 
+const entryId = (info: { dev: number; ino: number }) => `${info.dev}:${info.ino}`;
+
+/** The symbolic links on each root's own path, the root included, as lstat identities. */
+async function rootPathLinks(roots: readonly string[]): Promise<Set<string>> {
+  const links = new Set<string>();
+  for (const root of roots) {
+    let current = "/";
+    for (const part of segments(root)) {
+      current = resolve(current, part);
+      const info = await lstat(current).catch(() => null);
+      if (!info) break;
+      if (info.isSymbolicLink()) links.add(entryId(info));
+    }
+  }
+  return links;
+}
+
 /**
  * Reads a file a chat linked to. The path must be absolute, without `..`, and name a regular file whose real
  * path is under one of `roots` (compared by real path, so `/tmp` and `/private/tmp` are the same place). No
@@ -128,8 +145,10 @@ export async function readChatFilePreview(path: string, options: ChatFilePreview
   const realRoots = (await Promise.all(roots.map(realOrNull))).filter((root): root is string => root !== null);
   if (!realRoots.some((root) => root !== realTarget && isWithinPath(root, realTarget))) throw outside();
 
-  // A symbolic link on the way is allowed only as an alias of a root or of a folder above one (/tmp, /var),
-  // judged by its real path; never one that leads below a root.
+  // A symbolic link on the way is allowed only if it is the very directory entry that already sits on a
+  // configured root's own path (/tmp -> /private/tmp, also reached as /TMP), compared by lstat dev/ino. A
+  // link someone made elsewhere is refused even when it points at the same place.
+  const trusted = await rootPathLinks(roots);
   const parts = segments(target);
   let current = target.startsWith("/") ? "/" : "";
   for (const [index, part] of parts.entries()) {
@@ -139,11 +158,7 @@ export async function readChatFilePreview(path: string, options: ChatFilePreview
       throw error;
     });
     const last = index === parts.length - 1;
-    if (info.isSymbolicLink()) {
-      if (last) throw linked();
-      const real = await realOrNull(current);
-      if (!real || !realRoots.some((root) => isWithinPath(real, root))) throw linked();
-    }
+    if (info.isSymbolicLink() && (last || !trusted.has(entryId(info)))) throw linked();
     if (last && info.isDirectory()) throw notRegular();
     if (last && !info.isFile()) throw notRegular();
   }

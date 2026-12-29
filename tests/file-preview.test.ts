@@ -81,6 +81,23 @@ describe("readChatFilePreview", () => {
     await expect(readChatFilePreview(join(base, "tmp-link", "page.html"), { roots: [join(base, "tmp-link")], home })).resolves.toMatchObject({ kind: "html" });
   });
 
+  it("refuses a link made below a root even when it points at a root or above one", async () => {
+    await mkdir(join(home, "project", "nested"), { recursive: true });
+    // A link to the tmp root itself (the r2 case).
+    await symlink(tmp, join(home, "tmp-inside"));
+    await expect(readChatFilePreview(join(home, "tmp-inside", "page.html"), options())).rejects.toThrow(/symbolic link/);
+    // A link to the home root itself.
+    await symlink(home, join(home, "project", "nested", "home-again"));
+    await expect(readChatFilePreview(join(home, "project", "nested", "home-again", "project", "drafts", "report.md"), options())).rejects.toThrow(/symbolic link/);
+    // A link to the folder above both roots.
+    await symlink(base, join(home, "above"));
+    await expect(readChatFilePreview(join(home, "above", "tmp", "page.html"), options())).rejects.toThrow(/symbolic link/);
+    // The configured link root is still readable, while another link to the same place is not.
+    await symlink(tmp, join(base, "tmp-root"));
+    await expect(readChatFilePreview(join(base, "tmp-root", "page.html"), { roots: [home, join(base, "tmp-root")], home })).resolves.toMatchObject({ kind: "html" });
+    await expect(readChatFilePreview(join(home, "tmp-inside", "page.html"), { roots: [home, join(base, "tmp-root")], home })).rejects.toThrow(/symbolic link/);
+  });
+
   it("refuses directories, the root itself, missing files and readable files over the size limit", async () => {
     await mkdir(join(home, "folder.md"));
     await expect(readChatFilePreview(join(home, "folder.md"), options())).rejects.toThrow(/regular file/);
