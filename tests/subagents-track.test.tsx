@@ -183,6 +183,34 @@ describe("SubagentsTrack", () => {
     expect(fitted.outer).toMatchObject({ flexShrink: 1, minHeight: 0 });
   });
 
+  describe("placement", () => {
+    const subagents = [makeChild("sub-1", { title: "Worker", status: "running" })];
+    const flat = (style: unknown) => Object.assign({}, ...[style].flat(3).filter(Boolean));
+    const placement = async (shrinkToFit: boolean) => {
+      await act(async () => {
+        root = create(<SubagentsTrack colors={colors} host={host} chatId="chat-1" subagents={subagents} compact={false} shrinkToFit={shrinkToFit} />);
+      });
+      const outer = root!.root.find((n) => (n.type as unknown) === "View" && flat(n.props.style).paddingHorizontal === 16);
+      const column = root!.root.find((n) => typeof n.props.onLayout === "function");
+      const result = { outer: flat(outer.props.style), column: flat(column.props.style) };
+      await act(async () => root!.unmount());
+      root = undefined;
+      return result;
+    };
+
+    it("keeps the native bar's pill and expanded list against the left edge, with the column still capped and the 16px inset", async () => {
+      const native = await placement(true);
+      expect(native.outer).toMatchObject({ alignItems: "flex-start", paddingHorizontal: 16 });
+      expect(native.column).toMatchObject({ width: "100%", maxWidth: 820 });
+    });
+
+    it("leaves the custom view's centred column unchanged", async () => {
+      const custom = await placement(false);
+      expect(custom.outer).toMatchObject({ alignItems: "center", paddingHorizontal: 16, paddingBottom: 8 });
+      expect(custom.column).toMatchObject({ width: "100%", maxWidth: 820 });
+    });
+  });
+
   describe("waiting hint", () => {
     const subagents = [makeChild("sub-1", { title: "Worker", status: "running" })];
     const WAITING = "Waiting on agents";

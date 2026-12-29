@@ -55,7 +55,7 @@ export interface SubagentsTrackProps {
   chatId: string | null;
   subagents: readonly PaseoAgent[];
   compact: boolean;
-  /** Lets the bar shrink inside a height-limited parent; the expanded list then scrolls instead of overflowing. */
+  /** Lets the bar shrink inside a height-limited parent (the expanded list then scrolls instead of overflowing) and keeps it against the parent's left edge instead of centring its column. */
   shrinkToFit?: boolean;
   /** Shows only the collapsed pill (an expanded list is hidden and the pill does not expand) while the host is short on room, such as with the keyboard open. */
   forceCollapsed?: boolean;
@@ -127,7 +127,7 @@ export function SubagentsTrack({ colors, host, chatId, subagents, compact, shrin
 
   const shrink = shrinkToFit ? SHRINKABLE : undefined;
   return (
-    <View style={[{ width: "100%", alignItems: "center", paddingHorizontal: 16, paddingBottom: shrinkToFit ? 6 : 8 }, shrink]}>
+    <View style={[{ width: "100%", alignItems: shrinkToFit ? "flex-start" : "center", paddingHorizontal: 16, paddingBottom: shrinkToFit ? 6 : 8 }, shrink]}>
       <View onLayout={onColumnLayout} style={[{ width: "100%", maxWidth: CONTENT_MAX_WIDTH }, shrink]}>
         {!expanded || forceCollapsed ? (
           <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
