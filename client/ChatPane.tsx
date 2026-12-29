@@ -11,7 +11,7 @@ import { Avatar } from "./Avatar";
 import { Composer } from "./chat/Composer";
 import { DriftNotice, type ChatDriftNotice } from "./chat/DriftNotice";
 import { ChatStream } from "./chat/Stream";
-import { NativeSubagentsFooter } from "./chat/NativeSubagentsFooter";
+import { NativeSubagentsBar } from "./chat/NativeSubagentsBar";
 import { SubagentsTrack } from "./chat/SubagentsTrack";
 import { useAgentStepsLevel } from "./chat/stream/steps-preference";
 import { BookmarksSheet, useMessageBookmarks } from "./chat/Bookmarks";
@@ -206,8 +206,8 @@ export function ChatPane({ colors, theme, playAudio, bot, host, chat, chatId, ac
               </Pressable>
             </View>
           ) : null}
+          {!empty ? <NativeSubagentsBar colors={colors} host={host} chatId={chatId} subagents={subagents.data ?? []} waitingOn={agentWaitingOn(chat.agent)} compact={layout.compact} onOpenAgentInPaseo={onOpenAgentInPaseo} /> : null}
           <AgentChat testID={NATIVE_CHAT_TEST_ID} key={chatId} agentId={chatId} hostId={host.key} />
-          {!empty ? <NativeSubagentsFooter colors={colors} host={host} chatId={chatId} subagents={subagents.data ?? []} waitingOn={agentWaitingOn(chat.agent)} compact={layout.compact} keyboardOpen={keyboardOpen} onOpenAgentInPaseo={onOpenAgentInPaseo} /> : null}
         </>
       ) : (
       <View testID={CUSTOM_CHAT_TEST_ID} style={{ flex: 1, minHeight: 0 }}>

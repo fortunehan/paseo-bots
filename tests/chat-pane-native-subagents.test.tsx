@@ -40,7 +40,6 @@ vi.mock("../client/chat/bookmark-reveal", () => ({
 }));
 vi.mock("../client/chat/composer/drafts", () => ({ insertDraftText: vi.fn(), useDraftStore: () => ({}) }));
 vi.mock("../client/chat/composer/logic", () => ({ composerDraftKey: () => "draft" }));
-vi.mock("../client/keyboard", () => ({ homeIndicatorInset: () => 20 }));
 vi.mock("../client/native", () => ({
   CONTENT_MAX_WIDTH: 820,
   errorText: String,
@@ -102,11 +101,13 @@ afterEach(async () => {
   root = undefined;
 });
 
-describe("ChatPane native subagents footer", () => {
-  it("shows the subagents track below Paseo's chat when the chat has subagents", async () => {
+describe("ChatPane native subagents bar", () => {
+  it("shows the subagents track between the header and Paseo's chat when the chat has subagents", async () => {
     mocked.subagents = [child];
     const tree = await render({ onOpenAgentInPaseo: vi.fn() });
-    expect(order(tree, "AgentChat", "SubagentsTrack")).toEqual(["AgentChat", "SubagentsTrack"]);
+    const seq = order(tree, "HeaderButton", "SubagentsTrack", "AgentChat");
+    expect(seq.lastIndexOf("HeaderButton")).toBeLessThan(seq.indexOf("SubagentsTrack"));
+    expect(seq.slice(seq.indexOf("SubagentsTrack"))).toEqual(["SubagentsTrack", "AgentChat"]);
     const track = tags(tree, "SubagentsTrack")[0]!;
     expect(track.props).toMatchObject({ chatId: "chat-1", subagents: [child], compact: false });
     expect(tags(tree, "StatusWaitingRing")).toHaveLength(0);
@@ -120,7 +121,7 @@ describe("ChatPane native subagents footer", () => {
     expect(tags(tree, "AgentChat")).toHaveLength(1);
   });
 
-  it("renders no footer for an empty chat or a draft", async () => {
+  it("renders no bar for an empty chat or a draft", async () => {
     mocked.subagents = [child];
     const emptyChat = await render({ chat: chatState(null, []) });
     expect(tags(emptyChat, "AgentChat")).toHaveLength(1);
@@ -140,23 +141,24 @@ describe("ChatPane native subagents footer", () => {
   it("shows the waiting state next to the track while the parent waits on subagents", async () => {
     mocked.subagents = [child];
     const tree = await render({ chat: chatState({ status: "idle", pendingPermissions: [], waitingOn: 1 }) });
-    expect(order(tree, "AgentChat", "StatusWaitingRing", "SubagentsTrack")).toEqual(["AgentChat", "StatusWaitingRing", "SubagentsTrack"]);
+    expect(order(tree, "StatusWaitingRing", "SubagentsTrack", "AgentChat")).toEqual(["StatusWaitingRing", "SubagentsTrack", "AgentChat"]);
   });
 
-  it("caps the footer to half the pane and lets the track shrink so a long list cannot push the chat out", async () => {
+  it("caps the bar to half the pane and lets the track shrink so a long list cannot push the chat out", async () => {
     mocked.subagents = [child];
     const tree = await render();
     const track = tags(tree, "SubagentsTrack")[0]!;
     expect(track.props.shrinkToFit).toBe(true);
-    const footer = track.parent!;
-    expect(footer.props.style).toMatchObject({ maxHeight: "50%", flexShrink: 1 });
+    const bar = track.parent!;
+    expect(bar.props.style).toMatchObject({ maxHeight: "50%", flexShrink: 1, borderBottomWidth: 1 });
+    expect(bar.props.style).not.toHaveProperty("borderTopWidth");
+    expect(bar.props.style).not.toHaveProperty("paddingBottom");
   });
 
-  it("hides the footer while the keyboard is open", async () => {
+  it("keeps the bar and waiting row visible while the keyboard is open", async () => {
     mocked.subagents = [child];
     const tree = await render({ keyboardOpen: true, chat: chatState({ status: "idle", pendingPermissions: [], waitingOn: 1 }) });
-    expect(tags(tree, "SubagentsTrack")).toHaveLength(0);
-    expect(tags(tree, "StatusWaitingRing")).toHaveLength(0);
+    expect(order(tree, "StatusWaitingRing", "SubagentsTrack", "AgentChat")).toEqual(["StatusWaitingRing", "SubagentsTrack", "AgentChat"]);
   });
 
   it("keeps the custom view's track above the composer and never shows the waiting row there", async () => {
@@ -168,10 +170,10 @@ describe("ChatPane native subagents footer", () => {
     expect(tags(tree, "SubagentsTrack")[0]!.props.shrinkToFit).toBeUndefined();
   });
 
-  it("leaves the temporary native bar above Paseo's chat", async () => {
+  it("puts the bar under the temporary native bar and above Paseo's chat", async () => {
     mocked.subagents = [child];
     const tree = await render({ onExitTemporaryNative: vi.fn() });
     const ids = tree.findAll((n) => typeof n.type === "string" && (n.props.testID === "bots-temporary-native-bar" || (n.type as string) === "AgentChat" || (n.type as string) === "SubagentsTrack"));
-    expect(ids.map((n) => n.type)).toEqual(["View", "AgentChat", "SubagentsTrack"]);
+    expect(ids.map((n) => n.type)).toEqual(["View", "SubagentsTrack", "AgentChat"]);
   });
 });
