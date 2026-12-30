@@ -217,3 +217,18 @@ export function parseWorkspaceFileLink(href: string, workspaceRoot: string): Par
   const { path, lineStart, lineEnd } = parsed;
   return { path, ...(lineStart ? { lineStart } : {}), ...(lineEnd ? { lineEnd } : {}) };
 }
+
+/**
+ * better-paseo's `fileLocation()` (`local-path.ts`): a trailing `#L12`, `#L4-L8` or `:12` names lines, not
+ * part of the file name. An invalid line or range keeps the path and drops the lines.
+ */
+export function splitFileLocation(target: string): ParsedFileLink {
+  const match = /#L(\d+)(?:C\d+)?(?:-L?(\d+)(?:C\d+)?)?$/i.exec(target) ?? /:(\d+)(?::\d+)?(?:-(\d+))?$/.exec(target);
+  if (!match) return { path: target };
+  const path = target.slice(0, match.index);
+  const lineStart = Number(match[1]);
+  const lineEnd = match[2] === undefined ? undefined : Number(match[2]);
+  if (!Number.isSafeInteger(lineStart) || lineStart < 1) return { path };
+  if (lineEnd !== undefined && (!Number.isSafeInteger(lineEnd) || lineEnd < lineStart)) return { path };
+  return { path, lineStart, ...(lineEnd !== undefined ? { lineEnd } : {}) };
+}

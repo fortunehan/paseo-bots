@@ -1,9 +1,10 @@
 import type { PluginHookEvents, PluginServerContext } from "@getpaseo/plugin/server";
 import { replyNotification } from "../shared/notify";
-import { chatCapabilitiesRpc, chatConfigureRpc, chatRenameRpc, chatSeenRpc, chatSuggestTitleRpc, chatSwitchProviderRpc } from "../shared/rpc";
+import { chatCapabilitiesRpc, chatConfigureRpc, chatFilePreviewRpc, chatRenameRpc, chatSeenRpc, chatSuggestTitleRpc, chatSwitchProviderRpc } from "../shared/rpc";
 import type { EndedTurn } from "./activity";
 import { suggestChatTitle } from "./chat-title";
 import type { DaemonControl } from "./daemon-control";
+import { defaultPreviewRoots, readChatFilePreview } from "./file-preview";
 import type { BotsHost } from "./host";
 
 /** A chat the app reported as on screen counts as watched for this long without a refresh. */
@@ -50,12 +51,32 @@ export class ChatControls {
     server.handle(chatCapabilitiesRpc, async () => ({
       providerSwitching: (await this.daemon.supportsProviderSwitching?.()) === true,
     }));
+    server.handle(chatFilePreviewRpc, async ({ agentId, path }) => {
+      const workspaceDirectory = await this.previewWorkspace(agentId);
+      return readChatFilePreview(path, { ...this.previewRoots(), workspaceDirectory });
+    });
     server.handle(chatSwitchProviderRpc, async ({ agentId, ...input }) => {
       if (!(await this.host.botIdOf(agentId))) throw new Error("Only bot chats can switch providers here.");
       if (!this.daemon.switchAgentProvider) throw new Error("Provider switching is unavailable on this host.");
       const result = await this.daemon.switchAgentProvider(agentId, input);
       return { ok: true, ...(result.queued ? { queued: true } : {}) };
     });
+  }
+
+  /** Where the file preview may read; tests point it at a temporary folder. */
+  previewRoots: () => { roots: string[]; home: string } = defaultPreviewRoots;
+
+  /**
+   * The chat's workspace folder, once a fresh snapshot of the agent shows it is still a bot chat. Ownership
+   * is not taken from the `botIdOf` cache: a chat that has left its bot must not keep reading files.
+   */
+  async previewWorkspace(agentId: string): Promise<string | null> {
+    const paseo = this.host.paseo;
+    const agent = (await paseo?.agents.ref(agentId).refresh().catch(() => null))?.agent;
+    if (!paseo || !agent) throw new Error("This chat is not available.");
+    if (!(await this.host.botIdForAgent(agent, paseo))) throw new Error("Only bot chats can preview files here.");
+    const workspace = agent.workspaceId ? await paseo.workspaces.ref(agent.workspaceId).refresh().catch(() => null) : null;
+    return workspace?.workspaceDirectory || null;
   }
 
   async seen(agentIds: readonly string[], visible: boolean): Promise<{ cleared: number }> {

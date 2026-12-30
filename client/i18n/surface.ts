@@ -14,6 +14,15 @@ export const surfaceStrings = defineStrings({
         bots: "Bots",
         unableToSave: "Unable to save",
       },
+      filePreview: {
+        openInWorkspace: "Open in workspace",
+        close: "Close preview",
+        loading: "Loading {{name}}",
+        noPreview: "No preview for this file type.",
+        cannotPreview: "Couldn't preview this file: {{error}}",
+        retry: "Retry",
+        excluded: "This file isn't previewed here because it may hold keys or credentials.",
+      },
       surface: {
         loadingBots: "Loading bots",
         readError: "Couldn't read bots: {{error}}",
@@ -281,6 +290,15 @@ export const surfaceStrings = defineStrings({
         bots: "机器人",
         unableToSave: "无法保存",
       },
+      filePreview: {
+        openInWorkspace: "在工作区打开",
+        close: "关闭预览",
+        loading: "正在加载 {{name}}",
+        noPreview: "这种类型的文件无法预览。",
+        cannotPreview: "无法预览此文件：{{error}}",
+        retry: "重试",
+        excluded: "此文件可能含有密钥或凭据，不在这里预览。",
+      },
       surface: {
         loadingBots: "正在加载机器人",
         readError: "无法读取机器人：{{error}}",
@@ -546,6 +564,15 @@ export const surfaceStrings = defineStrings({
         chat: "채팅",
         bots: "봇",
         unableToSave: "저장할 수 없어요",
+      },
+      filePreview: {
+        openInWorkspace: "워크스페이스에서 열기",
+        close: "미리보기 닫기",
+        loading: "{{name}} 불러오는 중",
+        noPreview: "이 파일 형식은 미리 볼 수 없어요.",
+        cannotPreview: "이 파일을 미리 볼 수 없어요: {{error}}",
+        retry: "다시 시도",
+        excluded: "키나 자격 증명이 들어 있을 수 있는 파일이라 여기서 미리 보지 않아요.",
       },
       surface: {
         loadingBots: "봇 불러오는 중",
@@ -813,6 +840,15 @@ export const surfaceStrings = defineStrings({
         chat: "Conversación",
         bots: "Bots",
         unableToSave: "No se pudo guardar",
+      },
+      filePreview: {
+        openInWorkspace: "Abrir en el espacio de trabajo",
+        close: "Cerrar vista previa",
+        loading: "Cargando {{name}}",
+        noPreview: "No hay vista previa para este tipo de archivo.",
+        cannotPreview: "No se pudo previsualizar este archivo: {{error}}",
+        retry: "Reintentar",
+        excluded: "Este archivo no se previsualiza aquí porque puede contener claves o credenciales.",
       },
       surface: {
         loadingBots: "Cargando bots",

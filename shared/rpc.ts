@@ -461,3 +461,27 @@ export const chatSwitchProviderRpc = defineRpc({
 });
 
 export type ChatSwitchProviderInput = z.infer<typeof chatSwitchProviderRpc.input>;
+
+/** Largest file the chat file preview reads, in bytes. */
+export const CHAT_FILE_PREVIEW_MAX_BYTES = 5 * 1024 * 1024;
+
+/**
+ * Reads a local file a bot chat linked to, for the preview beside the chat. Only regular files under the
+ * host's home folder or /tmp, never through a symlink, and never sensitive ones (keys, credentials, .env).
+ * Markdown comes back as text, HTML and PDF as base64, anything else as its name and size only; an
+ * excluded file only by name.
+ */
+export const chatFilePreviewRpc = defineRpc({
+  name: "bots.chat.file-preview",
+  input: z.object({ agentId: AgentId, path: z.string().min(1).max(4_096) }),
+  output: z.object({
+    path: z.string(),
+    name: z.string(),
+    size: z.number().optional(),
+    kind: z.enum(["markdown", "html", "pdf", "other", "excluded"]),
+    text: z.string().optional(),
+    base64: z.string().optional(),
+    /** The path Paseo's file panel takes: relative inside the workspace folder, absolute elsewhere. */
+    workspacePath: z.string(),
+  }),
+});
