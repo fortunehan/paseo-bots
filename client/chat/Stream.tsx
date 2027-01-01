@@ -30,6 +30,8 @@ import { PermissionCard } from "./Permission";
 import { FindBar } from "./FindBar";
 import { applyAgentStepsLevel, buildRows, chatKeyboardDismissMode, DEFAULT_AGENT_STEPS_LEVEL, findRows, layoutStream, retainLayout, type AgentStepsLevel, type StreamEntry, type StreamLayout, type StreamLayoutItem, type StreamRow } from "./stream/model";
 import { CompletedTurnFooter, RowContent, RowFrame, WaitingIndicator, WorkingIndicator, type RowContext } from "./stream/rows";
+import { keepReadingPosition } from "./stream/reading-position";
+import { CUSTOM_CHAT_TEST_ID } from "../file-link-click";
 import { SecondaryButton } from "./stream/ui";
 import { useSendBehavior } from "./composer/storage";
 import { sendCardText } from "./composer/card-send";
@@ -333,6 +335,11 @@ export function ChatStream({ colors, theme, chat, api, agentId, compact, platfor
     return watchWebListSize(list.current, () => {
       if (initialFollow.current || nearBottomRef.current) scrollWebListToEnd(list.current);
     });
+  }, [platform, chat.loading]);
+
+  useLayoutEffect(() => {
+    if (platform !== "web" || chat.loading) return;
+    return keepReadingPosition(list.current, `[data-testid="${CUSTOM_CHAT_TEST_ID}"]`, { endSlack: WEB_NEAR_BOTTOM, opening: () => initialFollow.current });
   }, [platform, chat.loading]);
 
   useLayoutEffect(() => {
