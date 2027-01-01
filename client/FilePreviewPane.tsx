@@ -16,7 +16,7 @@ type Colors = PluginTheme["colors"];
 
 export const FILE_PREVIEW_TEST_ID = "bots-file-preview";
 
-/** A local file a native chat linked to, previewed beside the chat. `request` counts the clicks on it. */
+/** A local file a chat linked to, previewed beside the chat. `request` counts the clicks on it. */
 export type FilePreviewTarget = ParsedFileLink & { agentId: string; request: number };
 
 let filePreviewRequests = 0;

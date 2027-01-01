@@ -208,14 +208,19 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
   const [botOrderOverride, setBotOrderOverride] = useState<{ scope: string | null; ids: string[] } | null>(null);
   const paneRef = useRef<View>(null);
   const activeChatFileRef = useRef<ActiveChatFileContext | null>(null);
-  /** Previews a file linked from the native chat on screen; null when that chat can't preview here. */
-  const nativeFilePreviewRef = useRef<((link: ParsedFileLink) => void) | null>(null);
+  /** Previews a file linked from the chat on screen; null when that chat can't preview here. */
+  const filePreviewRef = useRef<((link: ParsedFileLink) => void) | null>(null);
   const fileActionRef = useRef({ openWorkspace: navigation?.openWorkspace, toast, cannotOpen: t("surface.cannotOpenFile") });
   fileActionRef.current = { openWorkspace: navigation?.openWorkspace, toast, cannotOpen: t("surface.cannotOpenFile") };
 
   useEffect(() => {
     const doc = (globalThis as { document?: { addEventListener(type: string, fn: (event: FileLinkEvent) => void, capture: boolean): void; removeEventListener(type: string, fn: (event: FileLinkEvent) => void, capture: boolean): void } }).document;
     if (!doc) return;
+    const touchFirst = () => hasTouchScreen() && !hoverCapable();
+    const textSelection = () => {
+      const selection = (globalThis as { getSelection?(): { isCollapsed: boolean; toString(): string; focusNode: unknown } | null }).getSelection?.();
+      return selection && !selection.isCollapsed && selection.toString().length > 0 ? selection : null;
+    };
     const { onClick, blockDefault } = createCustomChatLinkHandlers({
       getPane: () => paneRef.current,
       getContext: () => activeChatFileRef.current,
@@ -224,16 +229,20 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
         formatError: errorText,
         getLayout: (workspaceId) => getPluginClient()?.workspaceLayout?.(workspaceId) ?? null,
       }),
+      getPreview: () => filePreviewRef.current,
+      touchFirst,
+      // Pressing an `<a href>` keeps an older selection (a native chat link clears it), so only one ending on the link counts.
+      selectionEndsOn: (link) => {
+        const selection = textSelection();
+        return !!selection && !!(link as { contains?(node: unknown): boolean }).contains?.(selection.focusNode);
+      },
     });
     const onNativeClick = createNativeChatLinkHandler({
       getPane: () => paneRef.current,
-      canPreview: () => nativeFilePreviewRef.current !== null,
-      onPreview: (link) => nativeFilePreviewRef.current?.(link),
-      touchFirst: () => hasTouchScreen() && !hoverCapable(),
-      hasSelection: () => {
-        const selection = (globalThis as { getSelection?(): { isCollapsed: boolean; toString(): string } | null }).getSelection?.();
-        return !!selection && !selection.isCollapsed && selection.toString().length > 0;
-      },
+      canPreview: () => filePreviewRef.current !== null,
+      onPreview: (link) => filePreviewRef.current?.(link),
+      touchFirst,
+      hasSelection: () => textSelection() !== null,
     });
     const onAnyClick = (event: FileLinkEvent & NativeLinkEvent) => {
       onNativeClick(event);
@@ -926,7 +935,7 @@ function BotsSurfaceContent({ theme, layout, host, navigation, params, screen = 
       onNewChat={(forkId) => select({ botId: selectedBot.id, chatId: null, forkId })}
       openAgent={navigation?.openAgent}
       fileContextRef={activeChatFileRef}
-      nativeFilePreviewRef={nativeFilePreviewRef}
+      filePreviewRef={filePreviewRef}
       openWorkspace={navigation?.openWorkspace}
       reusedWorkspace={reusedWorkspace}
     />
@@ -1289,12 +1298,12 @@ interface SelectedChatProps {
   /** Paseo's navigation to an agent's own chat view; unset where the app can't navigate. */
   openAgent?: PluginHostNavigationActions["openAgent"];
   fileContextRef: MutableRefObject<ActiveChatFileContext | null>;
-  nativeFilePreviewRef: MutableRefObject<((link: ParsedFileLink) => void) | null>;
+  filePreviewRef: MutableRefObject<((link: ParsedFileLink) => void) | null>;
   openWorkspace?: PluginHostNavigationActions["openWorkspace"];
   reusedWorkspace: MutableRefObject<{ botId: string; workspaceId: string } | null>;
 }
 
-function SelectedChat({ visible, active, streamMounted, colors, theme, bot, library, selection, selectionIdentity, host, panelOpen, hostHeader, layout, keyboardOpen, typeVersion, onBack, onBotMenu, onTogglePanel, onStarted, onArchiveChat, onOpenChat, onOpenBotChat, onNewChat, useNative, openNativeChat, onExitTemporaryNative, openAgent, fileContextRef, nativeFilePreviewRef, openWorkspace, reusedWorkspace }: SelectedChatProps) {
+function SelectedChat({ visible, active, streamMounted, colors, theme, bot, library, selection, selectionIdentity, host, panelOpen, hostHeader, layout, keyboardOpen, typeVersion, onBack, onBotMenu, onTogglePanel, onStarted, onArchiveChat, onOpenChat, onOpenBotChat, onNewChat, useNative, openNativeChat, onExitTemporaryNative, openAgent, fileContextRef, filePreviewRef, openWorkspace, reusedWorkspace }: SelectedChatProps) {
   const chat = useChat(host.api, selection.chatId, host.isLocal, active);
   const chatId = selection.chatId;
   const openAgentInPaseo = useMemo(
@@ -1339,17 +1348,18 @@ function SelectedChat({ visible, active, streamMounted, colors, theme, bot, libr
     return () => { if (fileContextRef.current === ctx) fileContextRef.current = null; };
   }, [fileContextRef, useNative, host.isLocal, host.online, host.key, agent?.workspaceId, agent?.cwd]);
   const [filePreview, setFilePreview] = useState<FilePreviewTarget | null>(null);
-  const canPreviewFiles = useNative && host.isLocal && host.online && !!chatId;
+  const canPreviewFiles = host.isLocal && host.online && !!chatId;
   useEffect(() => {
-    if (!canPreviewFiles || !chatId) {
-      setFilePreview(null);
-      return;
-    }
+    if (!canPreviewFiles || !chatId) return;
     // Every click reads the file again, so an edited, deleted or restored file shows as it is now.
     const preview = (link: ParsedFileLink) => setFilePreview({ ...link, agentId: chatId, request: nextFilePreviewRequest() });
-    nativeFilePreviewRef.current = preview;
-    return () => { if (nativeFilePreviewRef.current === preview) nativeFilePreviewRef.current = null; };
-  }, [nativeFilePreviewRef, canPreviewFiles, chatId]);
+    filePreviewRef.current = preview;
+    return () => {
+      if (filePreviewRef.current === preview) filePreviewRef.current = null;
+      // A preview belongs to the chat view it was opened in, so switching views closes it.
+      setFilePreview(null);
+    };
+  }, [filePreviewRef, canPreviewFiles, chatId, useNative]);
   const toast = useToast();
   const t = useStrings(surfaceStrings);
   const composerDrafts = useDraftStore();

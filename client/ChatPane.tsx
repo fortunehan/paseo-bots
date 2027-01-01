@@ -95,7 +95,7 @@ export interface ChatPaneProps {
   nativeChat?: boolean;
   /** Exits the temporary embedded Paseo view opened for mobile attachments. */
   onExitTemporaryNative?(): void;
-  /** A file linked from the native chat, previewed beside it (or under it on narrow screens). */
+  /** A file linked from the chat, previewed beside it (or under it on narrow screens). */
   filePreview?: { target: FilePreviewTarget; onClose(): void; onOpenInWorkspace?(link: ParsedFileLink): void } | null;
   onClientCommand?(kind: ClientSlashCommandKind): void | Promise<void>;
   /** Shows another chat of this bot (a routine run's own chat). */
@@ -135,8 +135,8 @@ export function ChatPane({ colors, theme, playAudio, bot, host, chat, chatId, ac
   const [revealBookmark, setRevealBookmark] = useState(() => pendingBookmarkReveal(host.key, bot.id, chatId));
   useEffect(() => { takeBookmarkReveal(host.key, bot.id, chatId); }, [host.key, bot.id, chatId]);
   const [findOpen, setFindOpen] = useState(false);
-  const [nativeWidth, setNativeWidth] = useState(0);
-  const previewPlacement = filePreviewPlacement(nativeWidth, layout.compact);
+  const [chatWidth, setChatWidth] = useState(0);
+  const previewPlacement = filePreviewPlacement(chatWidth, layout.compact);
   const draftStore = useDraftStore();
   const [stepsLevel, setStepsLevel] = useAgentStepsLevel();
   useEffect(() => setFindOpen(false), [chatId]);
@@ -212,30 +212,19 @@ export function ChatPane({ colors, theme, playAudio, bot, host, chat, chatId, ac
               </Pressable>
             </View>
           ) : null}
-          <View
-            style={{ flex: 1, minHeight: 0, flexDirection: filePreview && previewPlacement === "side" ? "row" : "column" }}
-            onLayout={(event) => setNativeWidth(event.nativeEvent.layout.width)}
-          >
-            <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
-              {!empty ? <NativeSubagentsBar colors={colors} host={host} chatId={chatId} subagents={subagents.data ?? []} waitingOn={agentWaitingOn(chat.agent)} compact={layout.compact} keyboardOpen={keyboardOpen} onOpenAgentInPaseo={onOpenAgentInPaseo} /> : null}
-              <AgentChat testID={NATIVE_CHAT_TEST_ID} key={chatId} agentId={chatId} hostId={host.key} />
-            </View>
-            {filePreview ? (
-              <View style={previewPlacement === "side" ? { width: "50%", maxWidth: 900, minWidth: 320 } : { height: "55%", minHeight: 200 }}>
-                <FilePreviewPane
-                  key={filePreview.target.path}
-                  colors={colors}
-                  target={filePreview.target}
-                  placement={previewPlacement}
-                  onClose={filePreview.onClose}
-                  onOpenInWorkspace={filePreview.onOpenInWorkspace}
-                />
-              </View>
-            ) : null}
-          </View>
         </>
+      ) : null}
+      <View
+        style={{ flex: 1, minHeight: 0, flexDirection: filePreview && previewPlacement === "side" ? "row" : "column" }}
+        onLayout={(event) => setChatWidth(event.nativeEvent.layout.width)}
+      >
+      {useNative ? (
+        <View style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
+          {!empty ? <NativeSubagentsBar colors={colors} host={host} chatId={chatId} subagents={subagents.data ?? []} waitingOn={agentWaitingOn(chat.agent)} compact={layout.compact} keyboardOpen={keyboardOpen} onOpenAgentInPaseo={onOpenAgentInPaseo} /> : null}
+          <AgentChat testID={NATIVE_CHAT_TEST_ID} key={chatId} agentId={chatId} hostId={host.key} />
+        </View>
       ) : (
-      <View testID={CUSTOM_CHAT_TEST_ID} style={{ flex: 1, minHeight: 0 }}>
+      <View key="custom" testID={CUSTOM_CHAT_TEST_ID} style={{ flex: 1, minWidth: 0, minHeight: 0 }}>
       {chatId === null || (empty && !revealBookmark) ? (
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 12, padding: 24 }}>
           <Avatar avatar={bot.avatar} size={56} />
@@ -308,6 +297,19 @@ export function ChatPane({ colors, theme, playAudio, bot, host, chat, chatId, ac
       />
       </View>
       )}
+        {filePreview ? (
+          <View style={previewPlacement === "side" ? { width: "50%", maxWidth: 900, minWidth: 320 } : { height: "55%", minHeight: 200 }}>
+            <FilePreviewPane
+              key={filePreview.target.path}
+              colors={colors}
+              target={filePreview.target}
+              placement={previewPlacement}
+              onClose={filePreview.onClose}
+              onOpenInWorkspace={filePreview.onOpenInWorkspace}
+            />
+          </View>
+        ) : null}
+      </View>
       {bookmarksOpen ? <BookmarksSheet colors={colors} botName={bot.name} bookmarks={saved.bookmarks} onOpen={openBookmark} onRemove={(bookmark) => void saved.change(bookmark, false)} onClose={() => setBookmarksOpen(false)} /> : null}
     </View>
   );

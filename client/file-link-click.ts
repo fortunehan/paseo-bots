@@ -15,8 +15,11 @@ export type FileLinkEvent = {
   isTrusted?: boolean;
   defaultPrevented?: boolean;
   button?: number;
+  metaKey?: boolean;
+  ctrlKey?: boolean;
   shiftKey?: boolean;
   altKey?: boolean;
+  pointerType?: string;
   target: FileLinkNode | null;
 };
 
@@ -40,6 +43,7 @@ export type FileLinkActions = {
 };
 
 type CustomChatLinkMatch = {
+  anchor: FileLinkNode;
   href: string;
   parsed: ParsedChatFileLink | null;
 };
@@ -56,17 +60,30 @@ function findCustomChatLink(
   if (!anchor.closest?.(`[data-testid="${CUSTOM_CHAT_TEST_ID}"]`)) return null;
   const href = anchor.getAttribute("href") ?? "";
   if (isFileProtocolHref(href)) {
-    return { href, parsed: ctx ? parseChatFileLink(href, ctx.cwd) : null };
+    return { anchor, href, parsed: ctx ? parseChatFileLink(href, ctx.cwd) : null };
   }
   const parsed = ctx ? parseChatFileLink(href, ctx.cwd) : null;
-  return parsed ? { href, parsed } : null;
+  return parsed ? { anchor, href, parsed } : null;
 }
 
-/** Creates capture-phase DOM handlers for workspace links inside the custom Bots chat view only. */
+/** Chromium's click is a PointerEvent; a tap reports "touch". `touchFirst` covers devices without a mouse. */
+function isTouchClick(event: { pointerType?: string }, touchFirst?: () => boolean): boolean {
+  return event.pointerType === "touch" || event.pointerType === "pen" || !!touchFirst?.();
+}
+
+/**
+ * Creates capture-phase DOM handlers for workspace links inside the custom Bots chat view only.
+ * A plain click on a file previews it when `getPreview` gives a way to; every other click opens in the workspace.
+ */
 export function createCustomChatLinkHandlers(deps: {
   getPane(): unknown;
   getContext(): ActiveChatFileContext | null;
   getActions(): FileLinkActions;
+  /** Previews a file inside the Bots page; null when the chat can't preview here. */
+  getPreview?(): ((link: ParsedFileLink) => void) | null;
+  touchFirst?(): boolean;
+  /** True when the reader released a text selection on this link. */
+  selectionEndsOn?(link: FileLinkNode): boolean;
 }) {
   const matchEvent = (event: FileLinkEvent) =>
     findCustomChatLink(
@@ -91,6 +108,17 @@ export function createCustomChatLinkHandlers(deps: {
       return;
     }
     const ctx = deps.getContext();
+    const { parsed } = match;
+    if (ctx && (parsed?.kind === "file" || parsed?.kind === "outside-file")
+      && !event.metaKey && !event.ctrlKey && !isTouchClick(event, deps.touchFirst) && !deps.selectionEndsOn?.(match.anchor)) {
+      const preview = deps.getPreview?.();
+      if (preview) {
+        const { kind, path, ...lines } = parsed;
+        // Workspace files are parsed relative to `cwd`, and the preview reads absolute paths only.
+        preview({ path: kind === "file" ? `${ctx.cwd.replace(/[\\/]+$/, "")}/${path}` : path, ...lines });
+        return;
+      }
+    }
     const { getLayout, openWorkspace, toast, cannotOpen, formatError } = deps.getActions();
     const layout = ctx && match.parsed && match.parsed.kind !== "unavailable" ? getLayout(ctx.workspaceId) : null;
     if (!ctx || !match.parsed || match.parsed.kind === "unavailable" || !layout) {
@@ -177,7 +205,7 @@ export function createNativeChatLinkHandler(deps: {
   return (event: NativeLinkEvent) => {
     if (event.defaultPrevented || event.isTrusted === false) return;
     if ((event.button !== undefined && event.button !== 0) || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    if (event.pointerType === "touch" || event.pointerType === "pen" || deps.touchFirst?.()) return;
+    if (isTouchClick(event, deps.touchFirst)) return;
     const pane = deps.getPane() as { contains?: (node: unknown) => boolean } | null;
     if (!pane?.contains?.(event.target)) return;
     const link = nativeChatFileLink(event.target);
