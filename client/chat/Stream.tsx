@@ -30,7 +30,7 @@ import { PermissionCard } from "./Permission";
 import { FindBar } from "./FindBar";
 import { applyAgentStepsLevel, buildRows, chatKeyboardDismissMode, DEFAULT_AGENT_STEPS_LEVEL, findRows, layoutStream, retainLayout, type AgentStepsLevel, type StreamEntry, type StreamLayout, type StreamLayoutItem, type StreamRow } from "./stream/model";
 import { CompletedTurnFooter, RowContent, RowFrame, WaitingIndicator, WorkingIndicator, type RowContext } from "./stream/rows";
-import { keepReadingPosition, type ReadingPosition } from "./stream/reading-position";
+import { keepReadingPosition, SCROLL_KEYS, type ReadingPosition } from "./stream/reading-position";
 import { CUSTOM_CHAT_TEST_ID } from "../file-link-click";
 import { SecondaryButton } from "./stream/ui";
 import { useSendBehavior } from "./composer/storage";
@@ -214,15 +214,8 @@ export function ChatStream({ colors, theme, chat, api, agentId, compact, platfor
   const olderAnchor = useRef(false);
   const lastKey = useRef<string | null>(null);
   const lastUserMessageId = useRef<string | null>(null);
-  /** Released before every deliberate jump, so a correction under way never takes the reader back. */
+  /** Released before every deliberate jump. */
   const readingPosition = useRef<ReadingPosition | null>(null);
-  /** The match a reveal has still to centre; its row re-centring on a later remount is not a jump. */
-  const centring = useRef<string | null>(null);
-  const onCentre = useCallback((key: string) => {
-    if (centring.current !== key) return;
-    centring.current = null;
-    readingPosition.current?.release();
-  }, []);
 
   const stopInitialFollow = () => {
     initialFollow.current = false;
@@ -349,12 +342,8 @@ export function ChatStream({ colors, theme, chat, api, agentId, compact, platfor
 
   useLayoutEffect(() => {
     if (platform !== "web" || chat.loading) return;
-    const position = keepReadingPosition(list.current, `[data-testid="${CUSTOM_CHAT_TEST_ID}"]`, { endSlack: WEB_NEAR_BOTTOM, opening: () => initialFollow.current });
-    readingPosition.current = position;
-    return () => {
-      position.dispose();
-      readingPosition.current = null;
-    };
+    readingPosition.current = keepReadingPosition(list.current, `[data-testid="${CUSTOM_CHAT_TEST_ID}"]`, WEB_NEAR_BOTTOM);
+    return readingPosition.current.dispose;
   }, [platform, chat.loading]);
 
   useLayoutEffect(() => {
@@ -451,7 +440,6 @@ export function ChatStream({ colors, theme, chat, api, agentId, compact, platfor
     scrollRetry.current = { timer: null, attempts: 0 };
     setFound(item.row.key);
     readingPosition.current?.release();
-    centring.current = item.row.key;
     // A first jump near the row; on the web the row then centres itself once it renders.
     list.current?.scrollToIndex({ index: inverted ? layout.items.length - 1 - itemIndex : itemIndex, animated: inverted, viewPosition: 0.3 });
   };
@@ -568,7 +556,7 @@ export function ChatStream({ colors, theme, chat, api, agentId, compact, platfor
   }, [running, voice, latestCopy]);
   useEffect(() => () => stopSpeaking(), []);
 
-  const renderItem = useCallback(({ item }: ListRenderItemInfo<StreamLayoutItem>) => <StreamItem item={item} context={context} typeVersion={typeVersion} onCentre={onCentre} />, [context, typeVersion, onCentre]);
+  const renderItem = useCallback(({ item }: ListRenderItemInfo<StreamLayoutItem>) => <StreamItem item={item} context={context} typeVersion={typeVersion} />, [context, typeVersion]);
 
   const startedAt = chat.agent?.activeTurn?.startedAt;
   const auxiliary = useMemo(() => (
@@ -609,7 +597,7 @@ export function ChatStream({ colors, theme, chat, api, agentId, compact, platfor
         onTouchStart: stopInitialFollow,
         onPointerDown: stopInitialFollow,
         onKeyDown: (event: { key?: string; nativeEvent?: { key?: string } }) => {
-          if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key ?? event.nativeEvent?.key ?? "")) stopInitialFollow();
+          if (SCROLL_KEYS.includes(event.key ?? event.nativeEvent?.key ?? "")) stopInitialFollow();
         },
       } : {})}
     >
@@ -659,15 +647,11 @@ export function ChatStream({ colors, theme, chat, api, agentId, compact, platfor
         removeClippedSubviews={false}
         onScrollToIndexFailed={({ index, averageItemLength }) => {
           // Rows outside the rendered window: jump near it, then land on it once it renders.
-          readingPosition.current?.release();
           list.current?.scrollToOffset({ offset: averageItemLength * index, animated: false });
           if (scrollRetry.current.timer) clearTimeout(scrollRetry.current.timer);
           if (scrollRetry.current.attempts >= 3) return;
           scrollRetry.current.attempts += 1;
-          scrollRetry.current.timer = setTimeout(() => {
-            readingPosition.current?.release();
-            list.current?.scrollToIndex({ index, animated: true, viewPosition: 0.3 });
-          }, 100);
+          scrollRetry.current.timer = setTimeout(() => list.current?.scrollToIndex({ index, animated: true, viewPosition: 0.3 }), 100);
         }}
         onFocus={platform === "android" ? onInputFocus : undefined}
         onBlur={platform === "android" ? () => { focusedInput.current = null; } : undefined}
@@ -688,11 +672,11 @@ export function ChatStream({ colors, theme, chat, api, agentId, compact, platfor
 }
 
 /** A row renders again only when its layout item (or the type scale) changes. */
-const StreamItem = memo(function StreamItem({ item, context, typeVersion, onCentre }: { item: StreamLayoutItem; context: RowContext; typeVersion: number; onCentre(key: string): void }) {
+const StreamItem = memo(function StreamItem({ item, context, typeVersion }: { item: StreamLayoutItem; context: RowContext; typeVersion: number }) {
   return (
     <>
       {/* Rows read Paseo's font sizes while rendering; a size change remounts them. */}
-      <RowFrame key={typeVersion} gapBelow={item.gapBelow} highlight={context.highlightKey === item.row.key ? context.colors.surface2 : undefined} onCentre={() => onCentre(item.row.key)}>
+      <RowFrame key={typeVersion} gapBelow={item.gapBelow} highlight={context.highlightKey === item.row.key ? context.colors.surface2 : undefined}>
         <RowContent row={item.row} context={context} compactBottom={item.compactBottom} />
       </RowFrame>
       {item.footer ? <CompletedTurnFooter colors={context.colors} footer={item.footer} voice={context.voice} /> : null}

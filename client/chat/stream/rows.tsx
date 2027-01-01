@@ -74,12 +74,10 @@ export interface RowContext {
 }
 
 /** One stream item, laid out like Paseo's StreamItemWrapper (820 wide, 8 inset). */
-export function RowFrame({ gapBelow, highlight, onCentre, children }: { gapBelow: number; /** Background of the current find match, which scrolls into view. */ highlight?: string; /** Called just before that scroll. */ onCentre?(): void; children: ReactNode }) {
+export function RowFrame({ gapBelow, highlight, children }: { gapBelow: number; /** Background of the current find match, which scrolls into view. */ highlight?: string; children: ReactNode }) {
   const ref = useRef<View>(null);
   useEffect(() => {
-    if (!highlight) return;
-    onCentre?.();
-    scrollIntoView(ref.current);
+    if (highlight) scrollIntoView(ref.current);
   }, [highlight]);
   return (
     <View ref={ref} style={{ width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center", paddingHorizontal: 8, marginBottom: gapBelow, ...(highlight ? { backgroundColor: highlight, borderRadius: 8 } : {}) }}>

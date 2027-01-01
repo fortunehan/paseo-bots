@@ -71,7 +71,7 @@ const LINE = 20;
 const LIST_TOP = 100;
 const LINK_ROW = 30;
 
-type Rect = { top: number; bottom: number; height: number };
+type Rect = { top: number; height: number };
 
 /**
  * A list of 60 paragraphs of 400 characters, ten pixels each, and one one-line link: a narrower column wraps
@@ -86,35 +86,31 @@ function fakeList() {
   let above = 0;
   let extra = 0;
   let offset = 0;
+  /** Times the code under test has written the scroll offset. */
+  let writes = 0;
 
   const lengths = Array.from({ length: 60 }, (_, row) => (row === LINK_ROW ? 10 : 400));
   const lines = (row: number) => Math.ceil(lengths[row]! / Math.floor(column.clientWidth / 10));
   const rowTop = (row: number) => above + lengths.slice(0, row).reduce((sum, _, i) => sum + lines(i) * LINE, 0);
-  const rect = (top: number, height: number): Rect => ({ top: LIST_TOP + top - node.scrollTop, bottom: LIST_TOP + top - node.scrollTop + height, height });
-  const charRect = (row: number, index: number) => rect(rowTop(row) + Math.floor(index / Math.floor(column.clientWidth / 10)) * LINE, LINE);
+  const rect = (top: number, height: number): Rect => ({ top: LIST_TOP + top - node.scrollTop, height });
 
-  const texts = lengths.map((length, row) => ({ nodeType: 3, isConnected: true, childNodes: [], length, row }));
-  const rows = texts.map((text, row) => {
+  const rows = lengths.map((_, row) => {
     const element = {
-      nodeType: 1, isConnected: true, childNodes: [text], clientWidth: 0, clientHeight: 0,
-      getBoundingClientRect: () => rect(rowTop(row), lines(row) * LINE),
       getClientRects: () => [rect(rowTop(row), lines(row) * LINE)],
       closest: (selector: string): unknown => (row === LINK_ROW && selector.startsWith("a[href]") ? element : null),
     };
     return element;
   });
   const total = () => rowTop(lengths.length) + extra;
-  const content = { nodeType: 1, isConnected: true, childNodes: rows, getBoundingClientRect: () => rect(0, total()) };
   const node = {
-    nodeType: 1, isConnected: true, childNodes: [content], firstElementChild: content,
     get clientWidth() { return column.clientWidth; },
     get clientHeight() { return column.clientHeight && column.clientHeight - below; },
     get scrollHeight() { return total(); },
     get scrollTop() { return Math.max(0, Math.min(offset, total() - node.clientHeight)); },
-    getBoundingClientRect: () => ({ top: LIST_TOP, bottom: LIST_TOP + node.clientHeight, height: node.clientHeight }),
+    getBoundingClientRect: () => ({ top: LIST_TOP, height: node.clientHeight }),
     getClientRects: () => [],
     closest: (selector: string) => (selector === '[data-testid="bots-custom-chat"]' ? column : null),
-    scroll: ({ top }: { top: number }) => moveTo(top),
+    scroll: ({ top }: { top: number }) => { writes += 1; moveTo(top); },
     addEventListener: (type: string, listener: (event: unknown) => void) => listeners.set(type, (listeners.get(type) ?? new Set()).add(listener)),
     removeEventListener: (type: string, listener: (event: unknown) => void) => listeners.get(type)?.delete(listener),
   };
@@ -134,37 +130,18 @@ function fakeList() {
   });
   vi.stubGlobal("requestAnimationFrame", (callback: () => void) => { frames.set(++frame, callback); return frame; });
   vi.stubGlobal("cancelAnimationFrame", (id: number) => frames.delete(id));
-  vi.stubGlobal("document", {
-    createRange: () => {
-      let text: (typeof texts)[number];
-      let index = 0;
-      return {
-        setStart: (start: never, at: number) => { text = start; index = at; },
-        setEnd: () => {},
-        getClientRects: () => [charRect(text.row, index)],
-      };
-    },
-  });
 
   return {
     node,
     listeners,
     emit,
     link: rows[LINK_ROW]!,
-    /** Where a row's character is, from the top of the list. */
-    at: (row: number, index = 0) => charRect(row, index).top - LIST_TOP,
-    /** The first line in sight, as the row and the character that starts it. */
-    topLine: () => {
-      for (let row = 0; row < lengths.length; row++) {
-        for (let index = 0; index < lengths[row]!; index += Math.floor(column.clientWidth / 10)) {
-          if (charRect(row, index).top >= LIST_TOP) return { row, index };
-        }
-      }
-      throw new Error("no line in sight");
-    },
+    /** Where the link's row starts, from the top of the list. */
+    linkAt: () => rect(rowTop(LINK_ROW), LINE).top - LIST_TOP,
     fromEnd: () => node.scrollHeight - node.clientHeight - node.scrollTop,
     /** The browser moving the list by itself, or code jumping elsewhere. */
     jump: moveTo,
+    writes: () => writes,
     size: (width: number, height = column.clientHeight) => {
       Object.assign(column, { clientWidth: width, clientHeight: height });
       // A browser clamps the offset to the new layout for good; a hidden list keeps it.
@@ -174,7 +151,7 @@ function fakeList() {
     measureAbove: (height: number) => { above += height; },
     grow: (height: number) => { extra += height; },
     observed: () => { for (const callback of [...resizes]) callback(); },
-    frames: (count = 30) => {
+    frames: (count = 40) => {
       for (let i = 0; i < count; i++) {
         const due = [...frames.values()];
         frames.clear();
@@ -211,6 +188,12 @@ async function read(top: number) {
   list.jump(top);
 }
 
+/** The reader scrolls until the link is `at` pixels below the top of the list, and presses it. */
+async function pressLink(at = 300) {
+  await read(list.node.scrollTop + list.linkAt() - at);
+  list.emit("pointerdown", { target: list.link });
+}
+
 /** The column changes size and the browser reports it. */
 function resize(width: number, height?: number) {
   list.size(width, height);
@@ -219,43 +202,71 @@ function resize(width: number, height?: number) {
 }
 
 describe("reading position in the web chat", () => {
-  it("keeps the top line of a reader in the history when the column narrows and widens again", async () => {
+  it("never writes the offset for a reader who pressed no link and is not at the end", async () => {
     await mount();
     await read(4010);
-    const line = list.topLine();
-    const before = list.at(line.row, line.index);
     resize(400);
-    expect(list.at(line.row, line.index)).toBe(before);
     resize(800);
-    expect(list.node.scrollTop).toBe(4010);
+    resize(800, 340);
+    expect(list.writes()).toBe(0);
   });
 
-  it("keeps a pressed link where it was, rather than the top line", async () => {
+  it("keeps a pressed link where it was when the column narrows and widens", async () => {
     await mount();
-    await read(list.at(LINK_ROW) - 300);
-    list.emit("pointerdown", { target: list.link });
+    await pressLink();
     resize(400);
-    expect(list.at(LINK_ROW)).toBe(300);
+    expect(list.linkAt()).toBe(300);
     resize(800);
-    expect(list.at(LINK_ROW)).toBe(300);
+    expect(list.linkAt()).toBe(300);
   });
 
   it("keeps a link chosen with Enter", async () => {
     await mount();
-    await read(list.at(LINK_ROW) - 300);
+    await read(list.linkAt() - 300);
     list.emit("keydown", { key: "Enter", target: list.link });
     resize(400);
-    expect(list.at(LINK_ROW)).toBe(300);
+    expect(list.linkAt()).toBe(300);
   });
 
   it("brings a pressed link into a list that got shorter, and puts it back after", async () => {
     await mount();
-    await read(list.at(LINK_ROW) - 400);
-    list.emit("pointerdown", { target: list.link });
+    await pressLink(400);
     resize(800, 340);
-    expect(list.at(LINK_ROW)).toBe(240 - LINE);
+    expect(list.linkAt()).toBe(240 - LINE);
     resize(800, 600);
-    expect(list.at(LINK_ROW)).toBe(400);
+    expect(list.linkAt()).toBe(400);
+  });
+
+  it("keeps correcting while rows are measured again", async () => {
+    await mount();
+    await pressLink();
+    list.size(400);
+    list.observed();
+    list.measureAbove(120);
+    list.frames(2);
+    expect(list.linkAt()).toBe(300);
+  });
+
+  it.each<[string, string, object]>([
+    ["turns the wheel", "wheel", {}],
+    ["drags with a finger", "touchmove", {}],
+    ["presses a scrolling key", "keydown", { key: "PageUp" }],
+    ["presses somewhere else, such as the scrollbar", "pointerdown", {}],
+  ])("lets go of a pressed link when the reader %s", async (_name, type, event) => {
+    await mount();
+    await pressLink();
+    list.emit(type, event);
+    list.jump(2005);
+    resize(400);
+    expect(list.writes()).toBe(0);
+  });
+
+  it("keeps a pressed link through a key that does not scroll", async () => {
+    await mount();
+    await pressLink();
+    list.emit("keydown", { key: "Meta", target: list.link });
+    resize(400);
+    expect(list.linkAt()).toBe(300);
   });
 
   it("keeps a reader at the end there when the rows rewrap", async () => {
@@ -276,86 +287,50 @@ describe("reading position in the web chat", () => {
     expect(list.fromEnd()).toBe(0);
   });
 
-  it("leaves resizes inside the column, such as a taller composer, alone", async () => {
+  it("lets a reader scroll away from the end while a correction is running", async () => {
     await mount();
-    await read(list.at(LINK_ROW) - 400);
-    const top = list.node.scrollTop;
-    list.emit("pointerdown", { target: list.link });
-    list.compose(360);
+    await read(100_000);
+    list.size(400);
     list.observed();
+    await read(2005);
     list.frames();
-    expect(list.node.scrollTop).toBe(top);
+    expect(list.node.scrollTop).toBe(2005);
   });
 
   it("is not misled by the browser scrolling before it reports the resize", async () => {
     await mount();
-    await read(4010);
-    const line = list.topLine();
-    const before = list.at(line.row, line.index);
+    await read(100_000);
     list.size(400);
     list.jump(4300);
     list.observed();
     list.frames();
-    expect(list.at(line.row, line.index)).toBe(before);
+    expect(list.fromEnd()).toBe(0);
   });
 
-  it("keeps correcting while rows are measured again", async () => {
+  it("leaves resizes inside the column, such as a taller composer, alone", async () => {
     await mount();
-    await read(4010);
-    const line = list.topLine();
-    const before = list.at(line.row, line.index);
-    list.size(400);
+    await pressLink(400);
+    list.compose(360);
     list.observed();
-    list.measureAbove(120);
-    list.frames(2);
-    expect(list.at(line.row, line.index)).toBe(before);
-  });
-
-  it("follows a reader who scrolls on after the resize", async () => {
-    await mount();
-    await read(list.at(LINK_ROW) - 300);
-    list.emit("pointerdown", { target: list.link });
-    resize(400);
-    await read(2005);
-    const line = list.topLine();
-    const before = list.at(line.row, line.index);
-    resize(800);
-    expect(list.at(line.row, line.index)).toBe(before);
-  });
-
-  it("lets go of a pressed link the list jumps away from", async () => {
-    await mount();
-    await read(list.at(LINK_ROW) - 300);
-    list.emit("pointerdown", { target: list.link });
-    list.jump(2005);
-    const line = list.topLine();
-    const before = list.at(line.row, line.index);
-    resize(400);
-    expect(list.at(line.row, line.index)).toBe(before);
+    list.frames();
+    expect(list.writes()).toBe(0);
   });
 
   it("ignores a column hidden and shown again at the same size", async () => {
     await mount();
-    await read(4010);
+    await pressLink();
     resize(0, 0);
     resize(800, 600);
-    expect(list.node.scrollTop).toBe(4010);
-  });
-
-  it("leaves a chat that is still opening to land on its end", async () => {
-    await mount();
-    list.jump(4010);
-    resize(400);
-    expect(list.node.scrollTop).toBe(4010);
+    expect(list.writes()).toBe(0);
   });
 
   it("stops watching when the chat goes", async () => {
     await mount();
-    await read(4010);
+    await pressLink();
     await act(async () => root!.unmount());
     root = undefined;
     resize(400);
-    expect(list.node.scrollTop).toBe(4010);
+    expect(list.writes()).toBe(0);
     expect([...list.listeners.values()].reduce((sum, set) => sum + set.size, 0)).toBe(0);
   });
 
@@ -400,25 +375,21 @@ describe("a deliberate jump during a correction", () => {
     list.observed();
   }
 
-  function topLine() {
-    const { row, index } = list.topLine();
-    const before = list.at(row, index);
-    return { held: () => expect(list.at(row, index)).toBe(before) };
-  }
-
   it("lands a new search, and the previous and next match", async () => {
     const view = await open({ findOpen: true });
-    await read(4010);
+    await pressLink();
     correcting();
     await view.search();
     list.frames();
     expect(list.node.scrollTop).toBe(TARGET);
     mocked.toIndex = () => list.jump(1000);
+    await pressLink();
     correcting(800);
     await view.older();
     list.frames();
     expect(list.node.scrollTop).toBe(1000);
     mocked.toIndex = () => list.jump(3000);
+    await pressLink();
     correcting(400);
     await view.newer();
     list.frames();
@@ -427,7 +398,7 @@ describe("a deliberate jump during a correction", () => {
 
   it("lands a bookmark", async () => {
     const view = await open();
-    await read(4010);
+    await pressLink();
     correcting();
     await view.update({
       onRevealComplete: vi.fn(),
@@ -437,15 +408,17 @@ describe("a deliberate jump during a correction", () => {
     expect(list.node.scrollTop).toBe(TARGET);
   });
 
-  it("lands a far match, whose first try and retry come later", async () => {
+  it("lands a far match, whose first try fails and is retried", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     mocked.toOffset = () => list.jump(1500);
-    const view = await open();
-    await read(4010);
+    const view = await open({ findOpen: true });
+    await pressLink();
     correcting();
-    await act(async () => view.list().onScrollToIndexFailed({ index: 3, averageItemLength: 100 }));
+    mocked.toIndex = () => view.list().onScrollToIndexFailed({ index: 3, averageItemLength: 100 });
+    await view.search();
     list.frames();
     expect(list.node.scrollTop).toBe(1500);
+    mocked.toIndex = () => list.jump(TARGET);
     correcting(800);
     await act(async () => { vi.advanceTimersByTime(100); });
     list.frames();
@@ -455,7 +428,7 @@ describe("a deliberate jump during a correction", () => {
   it("lets the match centre itself when its row renders", async () => {
     mocked.centre = () => list.jump(2200);
     const view = await open({ findOpen: true });
-    await read(4010);
+    await pressLink();
     await view.search();
     list.frames();
     correcting();
@@ -465,29 +438,28 @@ describe("a deliberate jump during a correction", () => {
     expect(list.node.scrollTop).toBe(2200);
   });
 
-  it("does not take a centred row mounting again for a jump", async () => {
+  it("keeps a pressed link when a highlighted row mounts again and re-centres", async () => {
     mocked.centre = () => list.jump(2200);
     mocked.rows = true;
     const view = await open({ findOpen: true });
     await read(4010);
     await view.search();
     list.frames();
-    await read(4010);
-    const line = topLine();
+    await pressLink();
     mocked.rows = false;
     await view.update({});
     correcting();
     mocked.rows = true;
     await view.update({});
     list.frames();
-    line.held();
+    expect(list.linkAt()).toBe(300);
   });
 
   it.each(["sending a message", "the scroll-to-bottom button"])("keeps a reader at the end from then on after %s", async (how) => {
     mocked.toEnd = () => list.jump(100_000);
     const view = await open();
-    await read(4010);
-    await act(async () => view.list().onScroll({ nativeEvent: { contentOffset: { y: 4010 }, contentSize: { height: 9000 }, layoutMeasurement: { height: 500 } } }));
+    await pressLink();
+    await act(async () => view.list().onScroll({ nativeEvent: { contentOffset: { y: list.node.scrollTop }, contentSize: { height: 9000 }, layoutMeasurement: { height: 500 } } }));
     correcting();
     if (how === "sending a message") await view.update({ chat: { ...view.chat, entries: [...entries, message(5, "user_message")] as ChatState["entries"] } });
     else await act(async () => root!.root.findByProps({ accessibilityLabel: "Scroll to bottom" }).props.onPress());
@@ -508,85 +480,51 @@ describe("a deliberate jump during a correction", () => {
     expect(list.node.scrollTop).toBe(TARGET);
   });
 
-  it("corrects from where the jump landed, not from a link pressed before it", async () => {
+  it("does not go back to a link pressed before the jump", async () => {
     const view = await open({ findOpen: true });
-    await read(list.at(LINK_ROW) - 300);
-    list.emit("pointerdown", { target: list.link });
-    correcting();
+    await pressLink();
     await view.search();
-    list.frames();
-    const line = topLine();
+    resize(400);
     resize(800);
-    line.held();
-    resize(400);
-    expect(list.node.scrollTop).toBe(TARGET);
+    expect(list.writes()).toBe(0);
   });
 
-  it("keeps the place of a jump that had nowhere to move", async () => {
-    mocked.toIndex = undefined;
-    const view = await open({ findOpen: true });
-    await read(4010);
-    await view.search();
-    list.frames();
-    const line = topLine();
-    resize(400);
-    line.held();
-  });
-
-  it("lets a jump that is still moving finish, and starts from where it lands", async () => {
+  it("lets a jump that is still moving finish", async () => {
     mocked.toIndex = () => list.jump(1500);
     const view = await open({ findOpen: true });
-    await read(4010);
+    await pressLink();
     await view.search();
-    list.frames(3);
     correcting();
     list.frames(3);
     list.jump(TARGET);
     list.frames();
     expect(list.node.scrollTop).toBe(TARGET);
-    const line = topLine();
-    resize(800);
-    line.held();
   });
 
-  it("goes back to correcting as soon as the reader takes the list", async () => {
+  it("goes back to keeping a link as soon as the reader presses one", async () => {
     const view = await open({ findOpen: true });
     await read(4010);
     await view.search();
-    await read(3005);
-    const line = topLine();
+    await pressLink();
     resize(400);
-    line.held();
-  });
-
-  it("still has a place to keep when a press, without scrolling, cuts a jump's landing short", async () => {
-    const view = await open({ findOpen: true });
-    await read(4010);
-    await view.search();
-    list.emit("pointerdown", { target: list.node });
-    const line = topLine();
-    resize(400);
-    line.held();
+    expect(list.linkAt()).toBe(300);
   });
 
   it("does not undo the browser scrolling to what the keyboard or code focused", async () => {
     await open();
-    await read(4010);
-    list.emit("pointerdown", { target: list.node });
-    list.frames(1);
+    await pressLink();
     correcting();
-    list.emit("focusin", { target: list.link });
+    list.emit("focusin", { target: list.node });
     list.jump(TARGET);
     list.frames();
     expect(list.node.scrollTop).toBe(TARGET);
   });
 
-  it("keeps correcting when a press is what focused", async () => {
+  it("keeps a pressed link when the press focuses it", async () => {
     await open();
-    await read(list.at(LINK_ROW) - 300);
-    list.emit("pointerdown", { target: list.link });
+    await pressLink();
     list.emit("focusin", { target: list.link });
     resize(400);
-    expect(list.at(LINK_ROW)).toBe(300);
+    expect(list.linkAt()).toBe(300);
   });
 });
