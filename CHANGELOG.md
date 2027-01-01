@@ -2,6 +2,32 @@
 
 Release Please writes this file from conventional commit messages (`feat:`, `fix:`, `perf:`, `docs:`).
 
+## [0.15.2](https://github.com/oliexe/paseo-bots/compare/v0.15.1...v0.15.2) (2026-12-30)
+
+
+### Bug fixes
+
+* connect to the daemon's owner socket so a config.json password works ([#143](https://github.com/oliexe/paseo-bots/issues/143)) ([fca333b](https://github.com/oliexe/paseo-bots/commit/fca333baa5fecba8ddb15226cd8455836651fc10)), closes [#142](https://github.com/oliexe/paseo-bots/issues/142)
+
+## [0.15.1](https://github.com/oliexe/paseo-bots/compare/v0.15.0...v0.15.1) (2026-12-29)
+
+
+### Bug fixes
+
+* **deps:** refresh shipped shrinkwrap to clear audit advisories ([#139](https://github.com/oliexe/paseo-bots/issues/139)) ([ecef2a7](https://github.com/oliexe/paseo-bots/commit/ecef2a7adfc2538ab1ab5f820ba93ec64c5614af))
+
+## [0.15.0](https://github.com/oliexe/paseo-bots/compare/v0.14.0...v0.15.0) (2026-12-27)
+
+
+### Features
+
+* add a keyboard shortcut to open the latest bot chat ([#138](https://github.com/oliexe/paseo-bots/issues/138)) ([0992c7b](https://github.com/oliexe/paseo-bots/commit/0992c7bcf40a6ad34130411eceeba2f6607999db)), closes [#123](https://github.com/oliexe/paseo-bots/issues/123)
+
+
+### Bug fixes
+
+* avoid shadowing provider /learn in non-Bot chats ([#136](https://github.com/oliexe/paseo-bots/issues/136)) ([305922f](https://github.com/oliexe/paseo-bots/commit/305922f4c001659714340334d2760da5bd2a8562))
+
 ## [0.14.0](https://github.com/oliexe/paseo-bots/compare/v0.13.0...v0.14.0) (2026-12-26)
 
 

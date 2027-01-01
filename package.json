@@ -1,6 +1,6 @@
 {
   "name": "@oliexe/paseo-bots",
-  "version": "0.14.0",
+  "version": "0.15.2",
   "files": [
     "paseo-plugin.json",
     "npm-shrinkwrap.json",
@@ -56,6 +56,11 @@
   "dependencies": {
     "@getpaseo/client": "0.21.2",
     "@modelcontextprotocol/sdk": "1.32.2",
-    "paseo-plugin-genui": "0.3.3"
+    "paseo-plugin-genui": "0.4.1"
+  },
+  "overrides": {
+    "@getpaseo/protocol": {
+      "semver": "7.8.6"
+    }
   }
 }
