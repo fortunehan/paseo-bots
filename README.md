@@ -79,6 +79,7 @@ You can also ask a bot to do the setup, for example "Create a research team of t
 - Search by bot details or chat title in the sidebar. Collapse the sidebar to keep bot avatars and status indicators visible.
 - In an existing chat, choose **⋯ → Archive chat** to archive just that conversation immediately.
 - Use the model picker to manage profiles and provider options. Bots remembers your selection per bot on this device. On supported local hosts you can switch providers with your next message. **Shift+Tab** cycles modes.
+- The composer follows Paseo's **Settings → Send shortcut**. With **Enter**, Enter sends and Shift+Enter inserts a newline; with **Cmd/Ctrl+Enter**, Enter inserts a newline and only Cmd/Ctrl+Enter sends. Either way, the send key uses the **Default send** setting (Interrupt, Steer, Queue) while a bot is working.
 
 - Pin bots and chats, search bots, save messages, and use **Find in chat**.
 - Bots can ask you things with cards: confirmations, choices, forms and editable drafts.
@@ -116,6 +117,15 @@ Open **Skills & Tools** at the bottom of the bot list, then switch items on for 
 ### Avatars
 
 New bots start as a **Blob**. Under **Identity → Picture**, choose another style (Sprout, Gem, Jelly, Visor, Patch, Pixel, Modern or Orbital), pin a colour, press **New face** for another look, or use your own image.
+
+## Same-host integrations
+
+Trusted clients can call two RPCs on `paseo-bots` through the local Paseo daemon.
+
+- `bots.list` takes `{}` and returns `{ bots: [{ id, name }] }` for active bots on this host.
+- `bots.chat.create` takes `{ botId, title?, agentId?, firstMessage? }` and returns `{ agentId, workspaceId }` for an idle chat with the bot’s settings, memory and tools. Pass the first message to select playbooks, then send it once through the Paseo agent API.
+
+Supply a fresh UUID as `agentId` and reuse it on retries to recover the same active chat. An ID belonging to another bot is rejected. Omit it to create a new chat each time. Integrations should authorize senders before forwarding messages. Separate chats with the same bot share its memory and tool access.
 
 ## Development
 

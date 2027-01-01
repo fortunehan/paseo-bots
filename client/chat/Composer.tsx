@@ -87,7 +87,7 @@ import {
   type SendAction,
   type SlashCommand,
 } from "./composer/logic";
-import { useSendBehavior } from "./composer/storage";
+import { useSendBehavior, useSendShortcut } from "./composer/storage";
 import { tooltip } from "../ui/Tooltip";
 import { useStrings } from "../i18n";
 import { chatStrings, chatText } from "../i18n/chat";
@@ -268,6 +268,7 @@ function ChatComposer({
   latest.current = { text, attachments };
 
   const sendBehavior = useSendBehavior();
+  const sendShortcut = useSendShortcut();
   const permissions: Permission[] = agent?.pendingPermissions ?? [];
   const behavior = resolveActiveSendBehavior(sendBehavior, permissions.length > 0);
   const queue = useQueue(draftKey);
@@ -918,7 +919,7 @@ function ChatComposer({
         updateText(recalled);
       });
     }
-    const action = resolveEnterKey(key, { submitOnEnter: desktopWeb, running, canQueue });
+    const action = resolveEnterKey(key, { submitOnEnter: desktopWeb, running, canQueue, sendShortcut });
     // While a send or upload is in flight Enter falls through to a newline, like Paseo.
     if (!action || sendDisabled || loading) return;
     consume(action === "alternate" ? alternateAction : defaultAction);
