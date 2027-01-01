@@ -3,7 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatStream, type ChatStreamProps } from "../client/chat/Stream";
 import type { ChatState } from "../client/useChat";
 
-const mocked = vi.hoisted(() => ({ node: null as unknown }));
+const mocked = vi.hoisted(() => ({
+  node: null as unknown,
+  // Where the list's own ways of moving take the fake list; unset, they do nothing.
+  toIndex: undefined as (() => void) | undefined,
+  toOffset: undefined as (() => void) | undefined,
+  toEnd: undefined as (() => void) | undefined,
+  centre: undefined as (() => void) | undefined,
+  rows: false,
+}));
 
 vi.mock("react-native", () => ({
   Platform: { OS: "web" }, View: "View", Text: "Text", Pressable: "Pressable", ActivityIndicator: "ActivityIndicator",
@@ -15,16 +23,34 @@ vi.mock("react-native", () => ({
 vi.mock("@getpaseo/plugin/client/ui", async () => {
   const React = await import("react");
   return {
-    FlatList: React.forwardRef((props: object, ref) => {
-      React.useImperativeHandle(ref, () => ({ getScrollableNode: () => mocked.node, scrollToOffset: vi.fn(), scrollToIndex: vi.fn(), scrollToEnd: vi.fn() }));
-      return React.createElement("FlatList", props);
+    FlatList: React.forwardRef((props: { data: unknown[]; renderItem(input: { item: unknown }): import("react").ReactNode }, ref) => {
+      React.useImperativeHandle(ref, () => ({ getScrollableNode: () => mocked.node, scrollToOffset: () => mocked.toOffset?.(), scrollToIndex: () => mocked.toIndex?.(), scrollToEnd: vi.fn() }));
+      const rows = mocked.rows ? props.data.map((item, index) => React.createElement(React.Fragment, { key: index }, props.renderItem({ item }))) : null;
+      return React.createElement("FlatList", props as object, rows);
     }),
     Icon: "Icon", useToast: () => ({ error: vi.fn() }),
   };
 });
+vi.mock("../client/BotSidebar", () => ({ StatusWaitingRing: "StatusWaitingRing" }));
+// The real `rows` module loads for its RowFrame; what else it imports is stubbed.
+vi.mock("../client/AttachmentPill", () => ({ AttachmentPill: "AttachmentPill" }));
+vi.mock("../client/Markdown", () => ({ Markdown: "Markdown" }));
+vi.mock("../client/chat/stream/details", () => ({ ToolCallDetailsContent: "ToolCallDetailsContent" }));
+vi.mock("../client/chat/stream/PlanCard", () => ({ PlanCard: "PlanCard" }));
+vi.mock("../client/chat/stream/ConnectCard", () => ({ ConnectCard: "ConnectCard" }));
+vi.mock("../client/chat/stream/ProposalCard", () => ({ ProposalCard: "ProposalCard" }));
+vi.mock("../client/chat/stream/RoutineRunCard", () => ({ RoutineRunCard: "RoutineRunCard" }));
+vi.mock("../client/chat/stream/InteractionCard", () => ({ InteractionCard: "InteractionCard" }));
+vi.mock("../client/chat/stream/HandoffCard", () => ({ HandoffCard: "HandoffCard" }));
+vi.mock("../client/chat/stream/PluginItemCard", () => ({ PluginItemCard: "PluginItemCard" }));
+vi.mock("../client/chat/stream/SourceCards", () => ({ SourceCards: "SourceCards" }));
+vi.mock("../client/chat/stream/GenuiBlock", () => ({ GenuiBlock: "GenuiBlock" }));
 vi.mock("../client/chat/Permission", () => ({ PermissionCard: "PermissionCard" }));
 vi.mock("../client/chat/FindBar", () => ({ FindBar: "FindBar" }));
-vi.mock("../client/chat/stream/rows", () => ({ CompletedTurnFooter: "CompletedTurnFooter", RowContent: "RowContent", RowFrame: "RowFrame", WaitingIndicator: "WaitingIndicator", WorkingIndicator: "WorkingIndicator" }));
+vi.mock("../client/chat/stream/rows", async (load) => ({
+  ...await load<typeof import("../client/chat/stream/rows")>(),
+  CompletedTurnFooter: "CompletedTurnFooter", RowContent: "RowContent", WaitingIndicator: "WaitingIndicator", WorkingIndicator: "WorkingIndicator",
+}));
 vi.mock("../client/chat/stream/ui", () => ({ SecondaryButton: "SecondaryButton" }));
 vi.mock("../client/native", () => ({ CONTENT_MAX_WIDTH: 800, nativeTokens: () => ({ dark: true }) }));
 vi.mock("../client/typography", () => ({ ui: (size: number) => size }));
@@ -33,7 +59,8 @@ vi.mock("../client/sent-attachments", () => ({ sentAttachments: () => [] }));
 vi.mock("../client/ui/Tooltip", () => ({ tooltip: () => ({}) }));
 vi.mock("../client/web", () => ({
   readWebStorage: () => null,
-  scrollWebListToEnd: vi.fn(),
+  scrollWebListToEnd: () => mocked.toEnd?.(),
+  scrollIntoView: () => mocked.centre?.(),
   watchWebListSize: () => () => {},
   settleWebListAtEnd: (_list: unknown, onSettled: () => void) => { onSettled(); return () => {}; },
 }));
@@ -335,5 +362,231 @@ describe("reading position in the web chat", () => {
   it.each(["ios", "android"] as const)("does not touch the %s list", async (platform) => {
     await mount(platform);
     expect(list.listeners.size).toBe(0);
+  });
+});
+
+/** Every move the stream makes on purpose, taken while a resize is still being corrected. */
+describe("a deliberate jump during a correction", () => {
+  const TARGET = 2000;
+  const message = (seq: number, type: "user_message" | "assistant_message") =>
+    ({ seqStart: seq, seqEnd: seq, timestamp: new Date(0).toISOString(), provider: "claude", item: { type, text: `answer ${seq}` } });
+  const entries = [message(1, "user_message"), message(2, "assistant_message"), message(3, "user_message"), message(4, "assistant_message")] as ChatState["entries"];
+
+  beforeEach(() => { mocked.toIndex = () => list.jump(TARGET); });
+  afterEach(() => {
+    Object.assign(mocked, { toIndex: undefined, toOffset: undefined, toEnd: undefined, centre: undefined, rows: false });
+    vi.useRealTimers();
+  });
+
+  async function open(overrides: Partial<ChatStreamProps> = {}) {
+    const chat: ChatState = { entries, agent: { status: "idle", pendingPermissions: [] } as never, loading: false, error: null, hasOlder: false, loadingOlder: false, retrying: false, loadOlder: vi.fn(), retry: vi.fn() };
+    const props: ChatStreamProps = { colors: { surface2: "#222" } as never, theme: { colors: {} } as never, chat, api: null, agentId: "chat", compact: false, platform: "web", keyboardOpen: false, typeVersion: 0, ...overrides };
+    await act(async () => { root = create(<ChatStream {...props} />, { createNodeMock: () => ({}) }); });
+    const find = () => root!.root.findByType("FindBar" as never).props;
+    return {
+      chat,
+      list: () => root!.root.findByType("FlatList" as never).props,
+      surface: () => root!.root.findAllByType("View" as never)[0]!.props,
+      update: async (patch: Partial<ChatStreamProps>) => { Object.assign(props, patch); await act(async () => { root!.update(<ChatStream {...props} />); }); },
+      search: async () => { await act(async () => find().onQuery("answer")); },
+      older: async () => { await act(async () => find().onOlder()); },
+      newer: async () => { await act(async () => find().onNewer()); },
+    };
+  }
+
+  /** The column changes size; the correction is still under way when this returns. */
+  function correcting(width = 400) {
+    list.size(width);
+    list.observed();
+  }
+
+  function topLine() {
+    const { row, index } = list.topLine();
+    const before = list.at(row, index);
+    return { held: () => expect(list.at(row, index)).toBe(before) };
+  }
+
+  it("lands a new search, and the previous and next match", async () => {
+    const view = await open({ findOpen: true });
+    await read(4010);
+    correcting();
+    await view.search();
+    list.frames();
+    expect(list.node.scrollTop).toBe(TARGET);
+    mocked.toIndex = () => list.jump(1000);
+    correcting(800);
+    await view.older();
+    list.frames();
+    expect(list.node.scrollTop).toBe(1000);
+    mocked.toIndex = () => list.jump(3000);
+    correcting(400);
+    await view.newer();
+    list.frames();
+    expect(list.node.scrollTop).toBe(3000);
+  });
+
+  it("lands a bookmark", async () => {
+    const view = await open();
+    await read(4010);
+    correcting();
+    await view.update({
+      onRevealComplete: vi.fn(),
+      revealBookmark: { botId: "bot", hostId: "host", chatId: "chat", rowKey: "e2", role: "assistant", chatTitle: "", messageAt: 0, createdAt: new Date(0).toISOString() },
+    });
+    list.frames();
+    expect(list.node.scrollTop).toBe(TARGET);
+  });
+
+  it("lands a far match, whose first try and retry come later", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    mocked.toOffset = () => list.jump(1500);
+    const view = await open();
+    await read(4010);
+    correcting();
+    await act(async () => view.list().onScrollToIndexFailed({ index: 3, averageItemLength: 100 }));
+    list.frames();
+    expect(list.node.scrollTop).toBe(1500);
+    correcting(800);
+    await act(async () => { vi.advanceTimersByTime(100); });
+    list.frames();
+    expect(list.node.scrollTop).toBe(TARGET);
+  });
+
+  it("lets the match centre itself when its row renders", async () => {
+    mocked.centre = () => list.jump(2200);
+    const view = await open({ findOpen: true });
+    await read(4010);
+    await view.search();
+    list.frames();
+    correcting();
+    mocked.rows = true;
+    await view.update({});
+    list.frames();
+    expect(list.node.scrollTop).toBe(2200);
+  });
+
+  it("does not take a centred row mounting again for a jump", async () => {
+    mocked.centre = () => list.jump(2200);
+    mocked.rows = true;
+    const view = await open({ findOpen: true });
+    await read(4010);
+    await view.search();
+    list.frames();
+    await read(4010);
+    const line = topLine();
+    mocked.rows = false;
+    await view.update({});
+    correcting();
+    mocked.rows = true;
+    await view.update({});
+    list.frames();
+    line.held();
+  });
+
+  it.each(["sending a message", "the scroll-to-bottom button"])("keeps a reader at the end from then on after %s", async (how) => {
+    mocked.toEnd = () => list.jump(100_000);
+    const view = await open();
+    await read(4010);
+    await act(async () => view.list().onScroll({ nativeEvent: { contentOffset: { y: 4010 }, contentSize: { height: 9000 }, layoutMeasurement: { height: 500 } } }));
+    correcting();
+    if (how === "sending a message") await view.update({ chat: { ...view.chat, entries: [...entries, message(5, "user_message")] as ChatState["entries"] } });
+    else await act(async () => root!.root.findByProps({ accessibilityLabel: "Scroll to bottom" }).props.onPress());
+    list.frames();
+    expect(list.fromEnd()).toBe(0);
+    // The next press is on something beside the list, such as the find bar.
+    await act(async () => view.surface().onPointerDown());
+    resize(300);
+    expect(list.fromEnd()).toBe(0);
+  });
+
+  it("does not pin a reader back to an end they searched away from", async () => {
+    const view = await open({ findOpen: true });
+    await read(100_000);
+    correcting();
+    await view.search();
+    list.frames();
+    expect(list.node.scrollTop).toBe(TARGET);
+  });
+
+  it("corrects from where the jump landed, not from a link pressed before it", async () => {
+    const view = await open({ findOpen: true });
+    await read(list.at(LINK_ROW) - 300);
+    list.emit("pointerdown", { target: list.link });
+    correcting();
+    await view.search();
+    list.frames();
+    const line = topLine();
+    resize(800);
+    line.held();
+    resize(400);
+    expect(list.node.scrollTop).toBe(TARGET);
+  });
+
+  it("keeps the place of a jump that had nowhere to move", async () => {
+    mocked.toIndex = undefined;
+    const view = await open({ findOpen: true });
+    await read(4010);
+    await view.search();
+    list.frames();
+    const line = topLine();
+    resize(400);
+    line.held();
+  });
+
+  it("lets a jump that is still moving finish, and starts from where it lands", async () => {
+    mocked.toIndex = () => list.jump(1500);
+    const view = await open({ findOpen: true });
+    await read(4010);
+    await view.search();
+    list.frames(3);
+    correcting();
+    list.frames(3);
+    list.jump(TARGET);
+    list.frames();
+    expect(list.node.scrollTop).toBe(TARGET);
+    const line = topLine();
+    resize(800);
+    line.held();
+  });
+
+  it("goes back to correcting as soon as the reader takes the list", async () => {
+    const view = await open({ findOpen: true });
+    await read(4010);
+    await view.search();
+    await read(3005);
+    const line = topLine();
+    resize(400);
+    line.held();
+  });
+
+  it("still has a place to keep when a press, without scrolling, cuts a jump's landing short", async () => {
+    const view = await open({ findOpen: true });
+    await read(4010);
+    await view.search();
+    list.emit("pointerdown", { target: list.node });
+    const line = topLine();
+    resize(400);
+    line.held();
+  });
+
+  it("does not undo the browser scrolling to what the keyboard or code focused", async () => {
+    await open();
+    await read(4010);
+    list.emit("pointerdown", { target: list.node });
+    list.frames(1);
+    correcting();
+    list.emit("focusin", { target: list.link });
+    list.jump(TARGET);
+    list.frames();
+    expect(list.node.scrollTop).toBe(TARGET);
+  });
+
+  it("keeps correcting when a press is what focused", async () => {
+    await open();
+    await read(list.at(LINK_ROW) - 300);
+    list.emit("pointerdown", { target: list.link });
+    list.emit("focusin", { target: list.link });
+    resize(400);
+    expect(list.at(LINK_ROW)).toBe(300);
   });
 });

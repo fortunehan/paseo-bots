@@ -30,6 +30,8 @@ const INPUTS = ["pointerdown", "wheel", "touchstart", "keydown"];
 /** Frames without a correction after which a resize has settled, and the most it may take. */
 const QUIET_FRAMES = 15;
 const MAX_FRAMES = 60;
+/** Still frames that end a jump: a smooth scroll starts late, and its retries are 100 ms apart. */
+const LANDED_FRAMES = 10;
 
 function rectOf({ node, index }: Spot): Rect | null {
   if (!node.isConnected) return null;
@@ -69,18 +71,27 @@ function lineBelow(parent: DomNode, edge: number): Spot | null {
   return null;
 }
 
+export type ReadingPosition = {
+  /**
+   * Call before moving the list on purpose (a find match, a bookmark, the end): the correction under way stops,
+   * and later ones start from where the list lands.
+   */
+  release(): void;
+  dispose(): void;
+};
+
 /**
  * Keeps the reader of a web list at the same place while the column around it changes size: a file preview or
  * the settings panel taking a share, or the window being resized. At the end they stay at the end. Further up,
  * a link they pressed stays where it was, and in sight; otherwise the top line does. Resizes inside the column
  * (composer, tracks, find bar) are left alone. The target is a position, not a delta, so the browser's own
- * scroll anchoring is never added to it.
+ * scroll anchoring is never added to it. A deliberate jump always wins over a correction: see `release`.
  */
 export function keepReadingPosition(
   list: { getScrollableNode?(): unknown } | null,
   columnSelector: string,
   { endSlack, opening }: { endSlack: number; opening(): boolean },
-): () => void {
+): ReadingPosition {
   const node = list?.getScrollableNode?.() as Scroller | null | undefined;
   const globals = globalThis as unknown as {
     ResizeObserver?: new (callback: () => void) => { observe(target: unknown): void; disconnect(): void };
@@ -88,7 +99,7 @@ export function keepReadingPosition(
     cancelAnimationFrame?(id: number): void;
   };
   const { ResizeObserver: Observer, requestAnimationFrame: raf, cancelAnimationFrame: caf } = globals;
-  if (!node || !Observer || !raf || !caf) return () => {};
+  if (!node || !Observer || !raf || !caf) return { release: () => {}, dispose: () => {} };
   const column = node.closest?.(columnSelector) ?? node;
 
   const size = () => `${column.clientWidth}x${column.clientHeight}`;
@@ -161,12 +172,19 @@ export function keepReadingPosition(
     frame = raf(tick);
   };
 
+  /** True while the events of one pointer press are dispatched, its focus among them. */
+  let pressing = false;
   const onInput = (event: InputEventLike) => {
     stop();
+    if (event.type === "pointerdown") {
+      pressing = true;
+      raf(() => { pressing = false; });
+    }
     const link = event.type === "pointerdown" || event.key === "Enter" ? event.target?.closest?.(LINK) : null;
     const at = link ? place({ node: link }) : null;
     if (link && at) anchor = { spot: { node: link }, top: at.top, link: true };
-    else if (anchor?.link) anchor = topLine();
+    // A press elsewhere lets a link go, and input that cuts a jump short leaves no anchor yet.
+    else if (!anchor || anchor.link) anchor = topLine();
     end = atEnd();
   };
 
@@ -174,6 +192,37 @@ export function keepReadingPosition(
   const onScroll = () => {
     if (holding()) end = atEnd();
     track();
+  };
+
+  /**
+   * The jump follows this call. With no anchor there is nothing to correct back to, and holding `frame` keeps
+   * `track` from taking one until the list holds still: a smooth scroll is not cut short halfway.
+   */
+  const release = () => {
+    stop();
+    anchor = null;
+    end = false;
+    let last = node.scrollTop;
+    let still = 0;
+    let left = MAX_FRAMES;
+    const tick = () => {
+      still = node.scrollTop === last ? still + 1 : 0;
+      last = node.scrollTop;
+      if (still < LANDED_FRAMES && --left > 0) {
+        frame = raf(tick);
+        return;
+      }
+      frame = null;
+      measured = size();
+      end = atEnd();
+      anchor = topLine();
+    };
+    frame = raf(tick);
+  };
+
+  // Focus from the keyboard or code scrolls to its target, which is a jump too. A press focuses in place.
+  const onFocus = () => {
+    if (!pressing) release();
   };
 
   const observer = new Observer(() => {
@@ -188,12 +237,17 @@ export function keepReadingPosition(
   observer.observe(column);
   if (node.firstElementChild) observer.observe(node.firstElementChild);
   node.addEventListener("scroll", onScroll);
+  node.addEventListener("focusin", onFocus);
   for (const type of INPUTS) node.addEventListener(type, onInput, { passive: true });
 
-  return () => {
-    stop();
-    observer.disconnect();
-    node.removeEventListener("scroll", onScroll);
-    for (const type of INPUTS) node.removeEventListener(type, onInput);
+  return {
+    release,
+    dispose: () => {
+      stop();
+      observer.disconnect();
+      node.removeEventListener("scroll", onScroll);
+      node.removeEventListener("focusin", onFocus);
+      for (const type of INPUTS) node.removeEventListener(type, onInput);
+    },
   };
 }
